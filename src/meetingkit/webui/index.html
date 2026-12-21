@@ -306,7 +306,12 @@
         <div class="field full"><label for="setHost">API 网关 <small>留空使用官方端点</small></label><input id="setHost" placeholder="https://ws-xxx.cn-beijing.maas.aliyuncs.com"></div>
         <div class="form-section"><span>02</span><div><strong>模型与输出</strong><small>调整处理质量和保存位置</small></div></div>
         <div class="field"><label for="setTM">转写模型</label><select id="setTM"><option>fun-asr</option><option>paraformer-v2</option></select></div>
-        <div class="field"><label for="setLM">纪要模型</label><select id="setLM"><option>qwen-flash</option><option>qwen-plus</option><option>qwen-max</option></select></div>
+        <div class="field"><label for="setLM">纪要模型</label><select id="setLM" aria-describedby="modelRoute"><option value="qwen3.8-flash">自动 · 3.8 Flash / 3.7 Plus</option><option>qwen3.7-plus</option><option value="qwen-flash">经典 · Flash / Plus</option><option>qwen-plus</option><option>qwen-max</option></select></div>
+        <div class="model-routing">
+          <small id="modelRoute">简要、标准用 3.8 Flash，详细和 Teams 校准用 3.7 Plus。</small>
+          <label><input type="checkbox" id="setHotwords" checked aria-describedby="hotwordHint">用个人术语库辅助转写</label>
+          <small id="hotwordHint">每次转写都会向 Fun-ASR 发送符合格式的全部准确名称。</small>
+        </div>
         <div class="field full"><label for="setOut">输出目录</label><div class="input-action"><input id="setOut"><button class="button secondary compact" id="btnBrowseOut" type="button">浏览</button></div></div>
         <div class="form-section"><span>03</span><div><strong>常用参会人</strong><small>在录制和导入时一键添加</small></div></div>
         <div class="field full attendee-field compact-attendees">
@@ -392,8 +397,10 @@
 <ul>
 <li>简要适合快速查看会议结论和行动项。</li>
 <li>标准补充议题背景、主要观点和讨论结论。</li>
-<li>详细保留更多讨论过程、关键数据、分歧和决策依据。纪要模型设为默认的 qwen-flash 时，详细档使用 qwen-plus。</li>
+<li>详细保留更多讨论过程、关键数据、分歧和决策依据。</li>
 </ul>
+<p>「设置」中的自动方案用 Qwen3.8-Flash 生成简要和标准纪要，用 Qwen3.7-Plus 生成详细纪要。Teams 脚本的匹配和校准单独使用 Qwen3.7-Plus，不受详略档位影响。自动校对沿用生成纪要的模型。</p>
+<p>已保存的旧默认方案会自动升级，API Key 和网关保持不变。若公司网关尚未开放新模型，可在「纪要模型」中选「经典」使用 qwen-flash 和 qwen-plus，或指定一个模型用于所有档位和 Teams 校准。</p>
 <h4>查看处理进度</h4>
 <p>展开「运行日志」，看最后一条停在准备、上传、云端转写还是生成纪要。上传耗时与文件大小和上行网速有关，转写还取决于实际音频时长。同样大小的视频可能有不同的处理时间。</p></article>
 <article id="helpTopic6" tabindex="0" hidden><h3>编辑标题、正文与表格</h3>
@@ -408,6 +415,9 @@
 <h4>调整表格与编辑空间</h4>
 <p>点工具栏的表格图标插入表格，再点一个单元格。「+行」「−行」「+列」「−列」作用于当前单元格所在的行或列。点「专注模式」可收起侧栏，按 Esc 返回。「校对」按钮可单独收起或展开右侧面板。</p></article>
 <article id="helpTopic7" tabindex="0" hidden><h3>术语校对与个人术语库</h3>
+<h4>在转写时识别专业名称</h4>
+<p>「设置」中的「用个人术语库辅助转写」默认开启。现场录制结束或导入音视频后，程序会随转写请求向 Fun-ASR 发送库里所有符合格式的准确名称，包括与本场会议无关的名称。若不希望发送，请在转写前关闭该选项。常见误写、别名和释义不作为语音热词提交。</p>
+<p>例如将 AFRC 存为准确名称、AFC 存为常见误写，语音模型只会收到 AFRC 作为识别提示。热词不会强制替换听起来相似的词。运行日志会显示热词数量。使用其他转写模型或仅重新生成纪要时，不会发送转写热词。生成和校对纪要时仍会参考匹配到的词条和释义。</p>
 <h4>确认原词或全文替换</h4>
 <p>打开右侧「校对」，点一个术语查看上下文和出现次数。反复点「定位正文」可逐处查看。用词正确时点「确认无误」。需要改写时，输入准确名称，点「全文替换」，核对替换次数后确认。替换范围是本场纪要正文，原始转写仍可在「原文」核对。</p>
 <h4>补上 AI 漏掉的术语</h4>
@@ -454,8 +464,10 @@
         <button class="modal-close" data-close="changelogOverlay" type="button" aria-label="关闭更新日志">×</button></header>
       <div class="release-timeline">
 <details class="release-entry" open>
-<summary><b>v0.3.2</b><strong>Teams 脚本校准与批量清理</strong><span>本地测试 <time datetime="2026-12-21T23:30:00+08:00">2026-12-21 23:30</time></span></summary>
+<summary><b>v0.3.2</b><strong>转写热词、Teams 脚本校准与批量清理</strong><span>本地测试 <time datetime="2026-12-22T00:01:00+08:00">2026-12-22 00:01</time></span></summary>
 <div><ul>
+<li>Fun-ASR 可在录制或导入后用个人术语库的准确名称辅助识别。运行日志显示热词数量，设置里可关闭。</li>
+<li>简要、标准纪要和对应校对默认使用 Qwen3.8-Flash。详细纪要、对应校对和 Teams 脚本校准默认使用 Qwen3.7-Plus。保留经典模型选项。</li>
 <li>会议类型和详细程度可以独立选择。通用、拉通与培训、汇报会、讨论会都支持简要、标准、详细三档，生成后也能切换。</li>
 <li>通用标准档以待办事项收尾。议题内保留小标题圆点，发言逐行排列。详细档写明具体分工和需要确认的事。</li>
 <li>汇报会三档均按主题汇总各方观点，用姓名标明发言，用具体问题串起问答，末尾统一列出 Follow-up。</li>

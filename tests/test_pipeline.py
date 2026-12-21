@@ -18,7 +18,7 @@ def _make_wav(path: Path, seconds: float = 1.0, sr: int = 48000):
 
 
 def _fake_transcribe(audio_path, *, api_key, model, diarization,
-                     disfluency_removal, base_url="", progress=None, _counter=[0]):
+                     disfluency_removal, glossary_hotwords, base_url="", progress=None, _counter=[0]):
     _counter[0] += 1
     return {"sentences": [
         {"begin_ms": 0, "end_ms": 1500, "text": "大家好。", "speaker_id": 0},
@@ -70,10 +70,12 @@ def test_run_pipeline_full_and_cache(tmp_path, monkeypatch):
     m_counter = [0]
 
     def t_fn(*a, **k):
+        assert k["glossary_hotwords"] is True
         t_counter[0] += 1
         return _fake_transcribe(*a, **k)
 
     def m_fn(*a, **k):
+        assert k["model"] == "qwen3.7-plus"
         m_counter[0] += 1
         return _fake_minutes(*a, **k)
 
@@ -91,7 +93,7 @@ def test_run_pipeline_full_and_cache(tmp_path, monkeypatch):
     assert session_meta["title"] == "测试会"
     assert session_meta["attendees"] == ["张三"]
     assert session_meta["detail_level"] == "detailed"
-    assert session_meta["minutes_model"] == "qwen-plus"
+    assert session_meta["minutes_model"] == "qwen3.7-plus"
     tmd = (session / TRANSCRIPT_MD).read_text(encoding="utf-8")
     assert "说话人1" in tmd and "说话人2" in tmd
     # 同一说话人连续发言被合并

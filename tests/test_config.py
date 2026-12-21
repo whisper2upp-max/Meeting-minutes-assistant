@@ -9,9 +9,28 @@ def test_defaults_and_env_home(tmp_path, monkeypatch):
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
     cfg = load_config()
     assert cfg.transcribe_model == "fun-asr"
-    assert cfg.llm_model == "qwen-flash"
+    assert cfg.llm_model == "qwen3.8-flash"
+    assert cfg.glossary_hotwords
     assert cfg.api_key == ""
     assert not (tmp_path / "config.toml").exists()
+
+
+def test_migrate_old_default_without_rewriting_saved_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEETINGKIT_HOME", str(tmp_path))
+    file = tmp_path / "config.toml"
+    original = '[api]\nkey="existing"\n[models]\nllm_model="qwen-flash"\n'
+    file.write_text(original)
+    cfg = load_config()
+    assert cfg.llm_model == "qwen3.8-flash" and cfg.api_key == "existing"
+    assert file.read_text() == original
+    cfg.llm_model = "qwen-flash"
+    cfg.glossary_hotwords = False
+    cfg.output_dir = str(tmp_path / "meetings")
+    save_config(cfg)
+    assert load_config().llm_model == "qwen-flash"
+    assert not load_config().glossary_hotwords
+    file.write_text(original.replace("qwen-flash", "qwen-max"))
+    assert load_config().llm_model == "qwen-max"
 
 
 def test_env_api_key_fallback(tmp_path, monkeypatch):

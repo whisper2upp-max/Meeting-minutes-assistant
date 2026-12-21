@@ -18,6 +18,7 @@ from typing import Callable, List, Mapping, Optional
 import requests
 
 from ..tls import certificate_error_help, is_certificate_verification_error
+from ..workspace import read_workspace
 
 Progress = Callable[[str, str], None]
 
@@ -101,6 +102,32 @@ def upload_audio(file_path: Path, *, api_key: str, model: str, base_url: str = "
     return oss_url
 
 
+def _glossary_vocabulary(progress):
+    """Fun-ASR 即时热词只使用准确名称，释义和误写留给纪要模型。"""
+    try:
+        terms = read_workspace()["terms"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        _log(progress, "submit", "无法读取个人术语库，继续常规转写。")
+        return {}
+    vocabulary = {}
+    for entry in terms:
+        name = entry["to"]
+        if not name.isprintable() or not any(c.isalnum() for c in name):
+            continue
+        # The service counts ASCII words but mixed-language characters (including spaces).
+        too_long = len(name.split()) > 7 if name.isascii() else len(name) > 15
+        if too_long:
+            continue
+        vocabulary[name] = 4
+    if terms:
+        skipped = len(terms) - len(vocabulary)
+        detail = f"个人术语库提供 {len(vocabulary)} 个转写热词"
+        if skipped:
+            detail += f"，跳过 {skipped} 个不符合热词格式的名称"
+        _log(progress, "submit", detail)
+    return vocabulary
+
+
 def transcribe_file(
     file_path: Path,
     *,
@@ -109,6 +136,7 @@ def transcribe_file(
     diarization: bool = True,
     disfluency_removal: bool = True,
     speaker_count: Optional[int] = None,
+    glossary_hotwords: bool = True,
     base_url: str = "",
     progress: Optional[Progress] = None,
 ) -> dict:
@@ -126,21 +154,33 @@ def transcribe_file(
             params["speaker_count"] = speaker_count
     if disfluency_removal:
         params["disfluency_removal_enabled"] = True
+    if glossary_hotwords and model == "fun-asr":
+        vocabulary = _glossary_vocabulary(progress)
+        if vocabulary:
+            params["vocabulary"] = vocabulary
 
     _log(progress, "submit", f"提交转写任务（模型 {model}，说话人分离={'开' if diarization else '关'}）")
-    try:
-        task = sdk["Transcription"].async_call(
-            model=model,
-            file_urls=[oss_url],
-            api_key=api_key,
-            base_address=_endpoint(base_url),
-            headers={"X-DashScope-OssResourceResolve": "enable"},
-            **params,
-        )
-    except Exception as exc:
-        raise _network_error("转写任务提交失败", exc) from exc
-
-    task_id = _extract(task, "output", "task_id") or ""
+    while True:
+        try:
+            task = sdk["Transcription"].async_call(
+                model=model,
+                file_urls=[oss_url],
+                api_key=api_key,
+                base_address=_endpoint(base_url),
+                headers={"X-DashScope-OssResourceResolve": "enable"},
+                **params,
+            )
+        except Exception as exc:
+            raise _network_error("转写任务提交失败", exc) from exc
+        task_id = _extract(task, "output", "task_id") or ""
+        # Only retry a rejected parameter, never an accepted/ambiguous task.
+        reason = f"{getattr(task, 'code', '')} {getattr(task, 'message', '')}".lower()
+        if ("vocabulary" in params and not task_id and task.status_code in (400, 422)
+                and any(word in reason for word in ("vocabulary", "hotword", "hot word", "热词"))):
+            del params["vocabulary"]
+            _log(progress, "submit", "网关未接受热词，复用已上传的音频进行常规转写。")
+            continue
+        break
     if task.status_code != 200 or not task_id:
         raise TranscribeError(
             f"转写任务提交失败：HTTP {task.status_code} "

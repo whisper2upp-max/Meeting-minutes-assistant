@@ -26,7 +26,7 @@ _POLL_MS = 120
 class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("会议纪要助手（百炼 fun-asr + qwen-flash）")
+        self.title("会议纪要助手")
         self.geometry("760x560")
         self.minsize(680, 480)
 
@@ -342,7 +342,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Label(frm, text="纪要模型").grid(row=3, column=0, sticky="w", pady=4)
         self.lm_var = tk.StringVar(value=cfg.llm_model)
         ttk.Combobox(frm, textvariable=self.lm_var, width=24,
-                     values=["qwen-flash", "qwen-plus", "qwen-max"]).grid(row=3, column=1, sticky="w", pady=4)
+                     values=["qwen3.8-flash", "qwen3.7-plus", "qwen-flash", "qwen-plus", "qwen-max"]).grid(row=3, column=1, sticky="w", pady=4)
 
         ttk.Label(frm, text="参会人（每行一个，可选；\n用于把说话人映射为姓名）").grid(
             row=4, column=0, sticky="nw", pady=4)
@@ -355,6 +355,9 @@ class SettingsDialog(tk.Toplevel):
         ttk.Entry(frm, textvariable=self.out_var, width=44).grid(row=5, column=1, sticky="we", pady=4)
         ttk.Button(frm, text="浏览…", command=self._browse).grid(row=5, column=2, padx=4)
 
+        self.hotwords_var = tk.BooleanVar(value=cfg.glossary_hotwords)
+        ttk.Checkbutton(frm, text="向 Fun-ASR 发送个人术语库中的准确名称",
+                        variable=self.hotwords_var).grid(row=6, column=1, columnspan=2, sticky="w")
         btns = ttk.Frame(self)
         btns.pack(fill="x", padx=12, pady=8)
         ttk.Button(btns, text="保存", command=self._save).pack(side="right", padx=4)
@@ -374,6 +377,7 @@ class SettingsDialog(tk.Toplevel):
         cfg.api_key = self.key_var.get().strip()
         cfg.api_host = self.host_var.get().strip()
         cfg.transcribe_model = self.tm_var.get().strip() or cfg.transcribe_model
+        cfg.glossary_hotwords = self.hotwords_var.get()
         cfg.llm_model = self.lm_var.get().strip() or cfg.llm_model
         cfg.attendees = [l.strip() for l in
                          self.att_text.get("1.0", "end").splitlines() if l.strip()]

@@ -43,3 +43,6 @@ def test_detail_level_falls_back_and_detailed_upgrades_default_model():
     assert resolve_minutes_model("qwen-flash", "detailed") == "qwen-plus"
     assert resolve_minutes_model("qwen-max", "detailed") == "qwen-max"
     assert resolve_minutes_model("qwen-flash", "standard") == "qwen-flash"
+    assert resolve_minutes_model("", "brief") == "qwen3.8-flash"
+    assert resolve_minutes_model("qwen3.8-flash", "standard") == "qwen3.8-flash"
+    assert resolve_minutes_model("qwen3.8-flash", "detailed") == "qwen3.7-plus"

@@ -240,6 +240,7 @@ class Api:
             "api_key": c.api_key,
             "api_host": c.api_host,
             "transcribe_model": c.transcribe_model,
+            "glossary_hotwords": c.glossary_hotwords,
             "llm_model": c.llm_model,
             "attendees": list(c.attendees),
             "output_dir": str(c.resolved_output_dir()),
@@ -253,6 +254,7 @@ class Api:
             c.api_key = str(data.get("api_key", "")).strip()
             c.api_host = str(data.get("api_host", "")).strip()
             c.transcribe_model = str(data.get("transcribe_model", c.transcribe_model)).strip() or c.transcribe_model
+            c.glossary_hotwords = bool(data.get("glossary_hotwords", c.glossary_hotwords))
             c.llm_model = str(data.get("llm_model", c.llm_model)).strip() or c.llm_model
             raw_attendees = data.get("attendees", c.attendees)
             if isinstance(raw_attendees, str):
@@ -1066,15 +1068,16 @@ class Api:
             options = {}
             if cues:
                 attendees, files = pipeline_mod.calibrate_transcript(
-                    minutes.parent, cues, cfg, detail_level, self._pipeline_progress)
+                    minutes.parent, cues, cfg, self._pipeline_progress)
                 options.update(teams_calibrated=True, previous_draft=draft)
             elif (minutes.parent / teams.CALIBRATED).is_file():
                 options["teams_calibrated"] = True
+            minutes_model = llm_mod.resolve_minutes_model(cfg.llm_model, detail_level)
             generated = llm_mod.generate_minutes(
                 files.get(pipeline_mod.TRANSCRIPT_MD) or transcript.read_text(encoding="utf-8"),
                 **options,
                 api_key=cfg.effective_api_key(),
-                model=cfg.llm_model,
+                model=minutes_model,
                 attendees=attendees,
                 meeting_title=metadata["title"],
                 started_at=started_at,
@@ -1098,7 +1101,7 @@ class Api:
 
             pipeline_mod.store_minutes(
                 minutes.parent, generated, files, attendees=attendees, detail_level=detail_level,
-                meeting_type=meeting_type, minutes_model=llm_mod.resolve_minutes_model(cfg.llm_model, detail_level))
+                meeting_type=meeting_type, minutes_model=minutes_model)
             _state.set(
                 phase="done", meeting_attendees=attendees,
                 stage="minutes",

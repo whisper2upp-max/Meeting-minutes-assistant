@@ -143,15 +143,17 @@ def transcript_path(session):
     return calibrated if calibrated.is_file() else session / TRANSCRIPT_JSON
 
 
-def calibrate_transcript(session, cues, cfg, level, progress):
+def calibrate_transcript(session, cues, cfg, progress):
     raw = session / TRANSCRIPT_JSON
     if raw.is_symlink() or not raw.is_file():
         raise ValueError("缺少录音转写时间戳，无法校准 Teams 脚本")
     sentences = json.loads(raw.read_text(encoding="utf-8"))["sentences"]
     names = teams.attendees(cues)
-    options = dict(api_key=cfg.effective_api_key(),
-                      model=llm_mod.resolve_minutes_model(cfg.llm_model, level),
-                      base_url=cfg.llm_base_url())
+    # Matching and correction always use the high-detail route, even for brief minutes.
+    model = llm_mod.resolve_minutes_model(cfg.llm_model, "detailed")
+    if progress:
+        progress("minutes", f"使用 {model} 匹配并校准 Teams 脚本")
+    options = dict(api_key=cfg.effective_api_key(), model=model, base_url=cfg.llm_base_url())
     turns = teams.calibrate(sentences, cues, partial(llm_mod.match_turns, **options),
                             partial(llm_mod.correct_turns, **options), progress)
     mapping = {str(i+1): name for i, name in enumerate(names)}
@@ -247,6 +249,7 @@ def run_pipeline(
             model=cfg.transcribe_model,
             diarization=cfg.diarization,
             disfluency_removal=cfg.disfluency_removal,
+            glossary_hotwords=cfg.glossary_hotwords,
             base_url=cfg.dashscope_base_url(),
             progress=progress,
         )
@@ -264,12 +267,12 @@ def run_pipeline(
     if not minutes_path.exists():
         files = {}
         if teams_cues:
-            meeting_attendees, files = calibrate_transcript(session_dir, teams_cues, cfg, detail_level, progress)
+            meeting_attendees, files = calibrate_transcript(session_dir, teams_cues, cfg, progress)
         transcript_md = files.get(TRANSCRIPT_MD) or tmd.read_text(encoding="utf-8")
         minutes = minutes_fn(
             transcript_md,
             api_key=api_key,
-            model=cfg.llm_model,
+            model=minutes_model,
             attendees=meeting_attendees,
             meeting_title=title,
             started_at=started_at,

@@ -1,4 +1,4 @@
-"""meetingkit —— 会议录音转写与纪要生成工具（百炼 fun-asr + qwen-flash）。"""
+"""meetingkit —— 会议录音转写与纪要生成工具。"""
 
 import os
 

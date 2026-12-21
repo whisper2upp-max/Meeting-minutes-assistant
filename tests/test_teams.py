@@ -60,11 +60,13 @@ def test_supplement_after_recording_and_regenerate(meeting, monkeypatch):
     calls = []
 
     def match(payload, **kwargs):
+        assert kwargs["model"] == "qwen3.7-plus"
         assert [s[0] for s in payload["asr"]] == [1, 2]
         assert payload["teams"][0][1] == 93000
         return {1: 1, 2: None}
 
     def correct(batch, **kwargs):
+        assert kwargs["model"] == "qwen3.7-plus"
         assert batch[0]["teams"] == "下星期五发出。"
         assert batch[0]["asr"] == "下周五寄给客户"
         return {1: "下周五寄给客户。"}
@@ -81,6 +83,7 @@ def test_supplement_after_recording_and_regenerate(meeting, monkeypatch):
     assert server._state.phase == "done", server._state.error
     assert raw.read_bytes() == original
     assert calls[0][1]["attendees"] == ["Alex Lee", "张三"]
+    assert calls[0][1]["model"] == "qwen3.8-flash"
     assert calls[0][1]["previous_draft"] == "# 人工整理的稿件"
     assert "下周五寄给客户。" in calls[0][0] and "午餐吃什么" in calls[0][0]
     assert "我会通知对方" in calls[0][0]
@@ -93,6 +96,7 @@ def test_supplement_after_recording_and_regenerate(meeting, monkeypatch):
     assert api.regenerate_minutes(str(minutes), "detailed")["ok"]
     assert calls[1][0] == calls[0][0] and "previous_draft" not in calls[1][1]
     assert calls[1][1]["teams_calibrated"]
+    assert calls[1][1]["model"] == "qwen3.7-plus"
 
 
 def test_initial_import_uses_teams_names_and_one_asr(meeting, monkeypatch):
@@ -204,7 +208,7 @@ def test_language_model_requests_and_authoritative_attendee_line(monkeypatch):
     monkeypatch.setattr(llm, "OpenAI", lambda **kw: SimpleNamespace(
         chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
     monkeypatch.setattr(llm, "read_workspace", lambda: {})
-    options = dict(api_key="test", model="qwen-plus", base_url="")
+    options = dict(api_key="test", model="qwen3.7-plus", base_url="")
     assert llm.match_turns({}, **options) == {0: 1, 1: None}
     assert llm.correct_turns([], **options) == {1: "确认时间。"}
     generated = llm.generate_minutes("校准原话", attendees=["张三"], teams_calibrated=True,
@@ -212,3 +216,5 @@ def test_language_model_requests_and_authoritative_attendee_line(monkeypatch):
     assert "参会人：张三" in generated and "张山" not in generated
     assert "旧纪要" in requests[2]["messages"][1]["content"]
     assert "校准原话" in requests[2]["messages"][1]["content"]
+    assert len(requests) == 4
+    assert all(r["extra_body"] == {"enable_thinking": False} for r in requests)

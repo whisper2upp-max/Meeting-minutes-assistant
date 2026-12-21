@@ -11,7 +11,8 @@ host = ""
 # 转写模型（百炼录音文件识别，支持说话人分离）
 transcribe_model = "fun-asr"
 # 纪要生成模型（OpenAI 兼容端点）
-llm_model = "qwen-flash"
+llm_model = "qwen3.8-flash"  # 简要、标准用 3.8 Flash，详细和 Teams 校准用 3.7 Plus
+routing_version = 2
 
 [recording]
 sample_rate = 16000
@@ -21,6 +22,7 @@ system_source = ""
 microphone = ""
 
 [transcription]
+glossary_hotwords = true     # 向 Fun-ASR 发送个人术语库中符合热词格式的准确名称
 diarization = true          # 说话人分离（要求单声道，程序会自动混单声道）
 disfluency_removal = true   # 去除语气词（嗯、啊等）
 
