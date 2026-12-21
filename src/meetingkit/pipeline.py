@@ -248,7 +248,6 @@ def run_pipeline(
             api_key=api_key,
             model=cfg.transcribe_model,
             diarization=cfg.diarization,
-            disfluency_removal=cfg.disfluency_removal,
             glossary_hotwords=cfg.glossary_hotwords,
             base_url=cfg.dashscope_base_url(),
             progress=progress,

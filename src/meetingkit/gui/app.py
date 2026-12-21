@@ -335,9 +335,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Entry(frm, textvariable=self.host_var, width=52).grid(row=1, column=1, columnspan=2, pady=4, sticky="we")
 
         ttk.Label(frm, text="转写模型").grid(row=2, column=0, sticky="w", pady=4)
-        self.tm_var = tk.StringVar(value=cfg.transcribe_model)
-        ttk.Combobox(frm, textvariable=self.tm_var, width=24,
-                     values=["fun-asr", "paraformer-v2"]).grid(row=2, column=1, sticky="w", pady=4)
+        ttk.Label(frm, text="千问 Audio 3.1 · Flash Filetrans").grid(row=2, column=1, sticky="w", pady=4)
 
         ttk.Label(frm, text="纪要模型").grid(row=3, column=0, sticky="w", pady=4)
         self.lm_var = tk.StringVar(value=cfg.llm_model)
@@ -356,7 +354,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Button(frm, text="浏览…", command=self._browse).grid(row=5, column=2, padx=4)
 
         self.hotwords_var = tk.BooleanVar(value=cfg.glossary_hotwords)
-        ttk.Checkbutton(frm, text="向 Fun-ASR 发送个人术语库中的准确名称",
+        ttk.Checkbutton(frm, text="向千问 Audio 3.1 发送个人术语库中的准确名称",
                         variable=self.hotwords_var).grid(row=6, column=1, columnspan=2, sticky="w")
         btns = ttk.Frame(self)
         btns.pack(fill="x", padx=12, pady=8)
@@ -376,7 +374,6 @@ class SettingsDialog(tk.Toplevel):
         cfg = self.cfg
         cfg.api_key = self.key_var.get().strip()
         cfg.api_host = self.host_var.get().strip()
-        cfg.transcribe_model = self.tm_var.get().strip() or cfg.transcribe_model
         cfg.glossary_hotwords = self.hotwords_var.get()
         cfg.llm_model = self.lm_var.get().strip() or cfg.llm_model
         cfg.attendees = [l.strip() for l in

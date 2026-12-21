@@ -1544,10 +1544,8 @@ function updateModelHints() {
     : model === "qwen-flash"
       ? "简要、标准用 qwen-flash，详细和 Teams 校准用 qwen-plus。"
       : "所有档位和 Teams 校准都使用所选模型。";
-  const supported = $("setTM").value === "fun-asr";
-  $("setHotwords").disabled = !supported;
-  $("hotwordHint").textContent = !supported ? "切换到 Fun-ASR 后可启用转写热词。"
-    : $("setHotwords").checked ? "每次转写都会向 Fun-ASR 发送符合格式的全部准确名称。"
+  $("hotwordHint").textContent = $("setHotwords").checked
+    ? "每次转写都会向千问 Audio 3.1 发送符合格式的全部准确名称。"
     : "转写不发送热词，生成和校对纪要时仍会参考匹配的词条。";
 }
 
@@ -1556,7 +1554,6 @@ async function openSettings() {
   const config = await api().get_config();
   $("setKey").value = config.api_key || "";
   $("setHost").value = config.api_host || "";
-  $("setTM").value = config.transcribe_model || "fun-asr";
   $("setLM").value = config.llm_model || "qwen3.8-flash";
   $("setHotwords").checked = config.glossary_hotwords !== false;
   updateModelHints();
@@ -1570,7 +1567,6 @@ async function saveSettings() {
   const result = await api().save_config({
     api_key: $("setKey").value,
     api_host: $("setHost").value,
-    transcribe_model: $("setTM").value,
     glossary_hotwords: $("setHotwords").checked,
     llm_model: $("setLM").value,
     output_dir: $("setOut").value,
@@ -1699,7 +1695,7 @@ function bindEvents() {
     const path = await api().pick_folder();
     if (path) $("setOut").value = path;
   });
-  for (const id of ["setTM", "setLM", "setHotwords"]) $(id).addEventListener("change", updateModelHints);
+  for (const id of ["setLM", "setHotwords"]) $(id).addEventListener("change", updateModelHints);
   $("btnSaveSettings").addEventListener("click", () => state.apiReady ? saveSettings() : closeOverlay("settingsOverlay"));
 
   $("sessionSearch").addEventListener("input", renderSessionList);

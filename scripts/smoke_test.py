@@ -46,7 +46,6 @@ def main() -> int:
     ap.add_argument("--file", help="真实语音文件（wav/mp3/m4a 等）")
     ap.add_argument("--key", help="百炼 API Key（缺省读 DASHSCOPE_API_KEY 或配置文件）")
     ap.add_argument("--host", default="", help="API 网关主机（公司专属网关，如 https://ws-xxx.cn-beijing.maas.aliyuncs.com）")
-    ap.add_argument("--model", default="fun-asr")
     args = ap.parse_args()
 
     from meetingkit.config import load_config
@@ -70,7 +69,7 @@ def main() -> int:
         print(f"（未提供 --file，使用合成音频 {audio} 验证接口连通性）")
 
     try:
-        result = transcribe_file(audio, api_key=api_key, model=args.model,
+        result = transcribe_file(audio, api_key=api_key, model=cfg.transcribe_model,
                                  diarization=True, glossary_hotwords=cfg.glossary_hotwords,
                                  base_url=cfg.dashscope_base_url(),
                                  progress=progress)

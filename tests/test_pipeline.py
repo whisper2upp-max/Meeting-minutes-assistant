@@ -18,7 +18,7 @@ def _make_wav(path: Path, seconds: float = 1.0, sr: int = 48000):
 
 
 def _fake_transcribe(audio_path, *, api_key, model, diarization,
-                     disfluency_removal, glossary_hotwords, base_url="", progress=None, _counter=[0]):
+                     glossary_hotwords, base_url="", progress=None, _counter=[0]):
     _counter[0] += 1
     return {"sentences": [
         {"begin_ms": 0, "end_ms": 1500, "text": "大家好。", "speaker_id": 0},
@@ -70,6 +70,7 @@ def test_run_pipeline_full_and_cache(tmp_path, monkeypatch):
     m_counter = [0]
 
     def t_fn(*a, **k):
+        assert k["model"] == "qwen-audio-3.1-asr-flash-filetrans"
         assert k["glossary_hotwords"] is True
         t_counter[0] += 1
         return _fake_transcribe(*a, **k)

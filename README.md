@@ -2,7 +2,7 @@
 
 > 会议纪要助手：同步录制会议内声与麦克风，或导入已有音视频，自动完成说话人分离、全文转写和结构化会议纪要。
 
-[![Version](https://img.shields.io/badge/version-0.3.2-6648b3.svg)](https://github.com/whisper2upp-max/Meeting-minutes-assistant/releases/latest)
+[![Version](https://img.shields.io/badge/version-0.4.0-6648b3.svg)](https://github.com/whisper2upp-max/Meeting-minutes-assistant/releases/latest)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-18213d.svg)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-0aa6b5.svg)
 
@@ -16,8 +16,8 @@
 
 | 平台 | 发布文件 | 首次启动 |
 | --- | --- | --- |
-| macOS | `会议纪要助手-macOS.zip` | 解压后将 App 移入“应用程序”，首次右键选择“打开” |
-| Windows | `Meeting-Minutes-Assistant-v0.3.2-Windows-x64-Setup.exe`（安装版） | 若 SmartScreen 提示，选择“更多信息 → 仍要运行” |
+| macOS | `Meeting-Minutes-Assistant-v0.4.0-macOS-arm64.zip` | 解压后将 App 移入“应用程序”，首次右键选择“打开” |
+| Windows | `Meeting-Minutes-Assistant-v0.4.0-Windows-x64-Setup.exe`（安装版） | 若 SmartScreen 提示，选择“更多信息 → 仍要运行” |
 
 详细说明：[功能使用手册](docs/使用说明.md) · [macOS 使用指南](docs/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E-macOS.md) · [Windows 使用指南](docs/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E-Windows.md)
 
@@ -26,9 +26,9 @@
 - 在 macOS 和 Windows 上同步捕捉会议内声与麦克风。
 - 录制过程中可随时暂停或恢复麦克风外录；会议内声与总计时持续进行，暂停区间以静音保留时间轴。
 - 导入 WAV、MP3、M4A、FLAC、MP4、MOV 等已有录音或视频。
-- 使用百炼 `fun-asr` 转写，并自动区分说话人。
+- 录制和导入统一由千问 Audio 3.1（`qwen-audio-3.1-asr-flash-filetrans`）转写，保留时间戳和说话人编号。
 - 简要和标准纪要默认使用 `qwen3.8-flash`，详细纪要和 Teams 脚本校准使用 `qwen3.7-plus`。可在设置中切换为经典方案或固定模型。
-- Fun-ASR 转写默认使用个人术语库热词，向转写服务提交全部符合格式的准确名称。可在设置中关闭。常见误写、别名和释义只用于纪要生成和校对。
+- 千问 Audio 3.1 转写默认使用个人术语库热词，向转写服务提交全部符合格式的准确名称。可在设置中关闭。常见误写、别名和释义只用于纪要生成和校对。
 - 支持通用、拉通与培训、汇报会和讨论会四种模板，每种都能选简要、标准或详细。会后可更换模板或档位，复用已有转写并自动备份旧稿。
 - 在应用内直接编辑 Markdown 纪要，包含标题、列表、引用和可增删行列的表格。
 - 使用可视化标签维护本场及常用参会人；会后根据样例发言一键匹配“说话人1、2…”，并同步更新转写和纪要标签。
@@ -94,7 +94,8 @@ Windows v0.1.9 将自动模式明确标为“电脑默认外录”：未插耳�
 
 - API Key 仅保存在用户目录下的 `~/.meetingkit/config.toml`，不会写入安装包。
 - 会议文件默认保存在本机“文档/会议纪要”目录。
-- 生成转写时，音频会上传到用户配置的百炼服务端点；原始导入文件不会被移动。
+- 转写时，录制的混合音频或导入的原始音视频文件会上传到百炼临时存储，原始文件保留在本机。
+- 导入 Teams 脚本后，程序将脚本文字和录音转写发送给配置的语言模型。补导脚本时还会参考当前纪要，不重复上传录音。
 - 项目不提供示例密钥，也不应将真实密钥、本地配置或会议输出提交到 Git。
 
 > 录制包含他人声音的会议前，请确认所在组织的政策允许，并事先告知参会者。

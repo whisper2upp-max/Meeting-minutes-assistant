@@ -253,7 +253,6 @@ class Api:
             c = _state.cfg
             c.api_key = str(data.get("api_key", "")).strip()
             c.api_host = str(data.get("api_host", "")).strip()
-            c.transcribe_model = str(data.get("transcribe_model", c.transcribe_model)).strip() or c.transcribe_model
             c.glossary_hotwords = bool(data.get("glossary_hotwords", c.glossary_hotwords))
             c.llm_model = str(data.get("llm_model", c.llm_model)).strip() or c.llm_model
             raw_attendees = data.get("attendees", c.attendees)

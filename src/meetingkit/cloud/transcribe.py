@@ -1,4 +1,4 @@
-"""百炼录音文件转写（fun-asr）：本地文件上传临时存储 -> 异步转写 -> 轮询 -> 解析结果。
+"""百炼录音文件转写（千问 Audio 3.1）：本地文件上传临时存储 -> 异步转写 -> 轮询 -> 解析结果。
 
 支持公司专属网关（ws-*.maas.aliyuncs.com）：通过 base_url 参数覆盖官方端点，
 上传、提交和轮询均按请求传入 base_address，不依赖进程级缓存。
@@ -18,6 +18,7 @@ from typing import Callable, List, Mapping, Optional
 import requests
 
 from ..tls import certificate_error_help, is_certificate_verification_error
+from ..config import TRANSCRIBE_MODEL
 from ..workspace import read_workspace
 
 Progress = Callable[[str, str], None]
@@ -103,7 +104,7 @@ def upload_audio(file_path: Path, *, api_key: str, model: str, base_url: str = "
 
 
 def _glossary_vocabulary(progress):
-    """Fun-ASR 即时热词只使用准确名称，释义和误写留给纪要模型。"""
+    """千问即时热词只使用准确名称，释义和误写留给纪要模型。"""
     try:
         terms = read_workspace()["terms"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -132,9 +133,8 @@ def transcribe_file(
     file_path: Path,
     *,
     api_key: str,
-    model: str = "fun-asr",
+    model: str = TRANSCRIBE_MODEL,
     diarization: bool = True,
-    disfluency_removal: bool = True,
     speaker_count: Optional[int] = None,
     glossary_hotwords: bool = True,
     base_url: str = "",
@@ -143,18 +143,18 @@ def transcribe_file(
     """转写本地音频文件，返回归一化结果 dict：
     {"sentences": [{"begin_ms", "end_ms", "text", "speaker_id"}], "raw": {...}}
     """
+    if model != TRANSCRIBE_MODEL:
+        raise TranscribeError(f"转写仅支持 {TRANSCRIBE_MODEL}")
     sdk = _sdk(base_url)
     oss_url = upload_audio(file_path, api_key=api_key, model=model,
                            base_url=base_url, progress=progress)
 
-    params: dict = {}
+    params: dict = {"channel_id": [0]}
     if diarization:
         params["diarization_enabled"] = True
-        if speaker_count:
+        if speaker_count and 2 <= speaker_count <= 100:
             params["speaker_count"] = speaker_count
-    if disfluency_removal:
-        params["disfluency_removal_enabled"] = True
-    if glossary_hotwords and model == "fun-asr":
+    if glossary_hotwords:
         vocabulary = _glossary_vocabulary(progress)
         if vocabulary:
             params["vocabulary"] = vocabulary
@@ -193,7 +193,7 @@ def transcribe_file(
         status = _extract(task, "output", "task_status") or ""
         if status == "SUCCEEDED":
             break
-        if status == "FAILED":
+        if status in ("FAILED", "CANCELED", "UNKNOWN"):
             raise TranscribeError(_friendly_task_error(_extract(task, "output")))
         if time.monotonic() - started > _POLL_TIMEOUT_SEC:
             raise TranscribeError("转写超时（超过 60 分钟未完成）。")
@@ -224,7 +224,12 @@ def transcribe_file(
         preview = json.dumps(detail, ensure_ascii=False)[:500]
         raise TranscribeError(f"转写结果中没有识别到任何语音内容。原始返回（截断）：{preview}")
     _log(progress, "transcribe", f"转写完成，共 {len(sentences)} 段。")
-    return {"sentences": sentences, "raw": detail}
+    result = {"sentences": sentences, "raw": detail, "model": model}
+    usage = {key: _extract(task, "usage", key) for key in ("input_tokens", "output_tokens")}
+    if all(isinstance(n, int) and n >= 0 for n in usage.values()):
+        result["usage"] = usage
+        _log(progress, "transcribe", f"语音转写用量：输入 {usage['input_tokens']}，输出 {usage['output_tokens']} Token")
+    return result
 
 
 def _extract(obj, *keys):

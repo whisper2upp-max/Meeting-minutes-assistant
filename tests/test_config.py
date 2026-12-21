@@ -8,7 +8,7 @@ def test_defaults_and_env_home(tmp_path, monkeypatch):
     monkeypatch.setenv("MEETINGKIT_HOME", str(tmp_path))
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
     cfg = load_config()
-    assert cfg.transcribe_model == "fun-asr"
+    assert cfg.transcribe_model == "qwen-audio-3.1-asr-flash-filetrans"
     assert cfg.llm_model == "qwen3.8-flash"
     assert cfg.glossary_hotwords
     assert cfg.api_key == ""
@@ -18,10 +18,11 @@ def test_defaults_and_env_home(tmp_path, monkeypatch):
 def test_migrate_old_default_without_rewriting_saved_credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("MEETINGKIT_HOME", str(tmp_path))
     file = tmp_path / "config.toml"
-    original = '[api]\nkey="existing"\n[models]\nllm_model="qwen-flash"\n'
+    original = '[api]\nkey="existing"\n[models]\ntranscribe_model="fun-asr"\nllm_model="qwen-flash"\n'
     file.write_text(original)
     cfg = load_config()
     assert cfg.llm_model == "qwen3.8-flash" and cfg.api_key == "existing"
+    assert cfg.transcribe_model == "qwen-audio-3.1-asr-flash-filetrans"
     assert file.read_text() == original
     cfg.llm_model = "qwen-flash"
     cfg.glossary_hotwords = False

@@ -36,7 +36,8 @@ def test_saved_credentials_and_gateway_survive_sdk_upgrade(tmp_path, monkeypatch
         elif url.endswith("/services/audio/asr/transcription"):
             payload = {"output": {"task_id": "test-task", "task_status": "PENDING"}}
         elif url.endswith("/tasks/test-task"):
-            payload = {"output": {"task_id": "test-task", "task_status": "SUCCEEDED",
+            payload = {"usage": {"input_tokens": 78, "output_tokens": 16},
+                       "output": {"task_id": "test-task", "task_status": "SUCCEEDED",
                                   "results": [{"transcription_url": "https://result.example"}]}}
         elif url == "https://result.example":
             payload = {"transcripts": [{"sentences": [{"text": "测试成功", "speaker_id": 0}]}]}
@@ -63,6 +64,11 @@ def test_saved_credentials_and_gateway_survive_sdk_upgrade(tmp_path, monkeypatch
         submit = calls[1][2]
         assert submit["headers"]["X-DashScope-OssResourceResolve"] == "enable"
         body = submit.get("json") or json.loads(submit["data"])
+        assert result["usage"] == {"input_tokens": 78, "output_tokens": 16}
+        assert body["model"] == result["model"] == "qwen-audio-3.1-asr-flash-filetrans"
+        assert submit["headers"]["X-DashScope-Async"] == "enable"
+        assert body["parameters"]["channel_id"] == [0]
+        assert "disfluency_removal_enabled" not in body["parameters"]
         assert body["parameters"]["diarization_enabled"]
         if enabled:
             assert body["parameters"]["vocabulary"] == {"AFRC": 4, "BTC": 4, "风险复核": 4}
@@ -72,9 +78,8 @@ def test_saved_credentials_and_gateway_survive_sdk_upgrade(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("model, error, expected", [
-    ("fun-asr", "unsupported vocabulary", [True, False]),
-    ("fun-asr", "unsupported audio codec", [True]),
-    ("paraformer-v2", "unsupported vocabulary", [False]),
+    ("qwen-audio-3.1-asr-flash-filetrans", "unsupported vocabulary", [True, False]),
+    ("qwen-audio-3.1-asr-flash-filetrans", "unsupported audio codec", [True]),
 ])
 def test_only_retry_an_explicit_hotword_rejection(tmp_path, monkeypatch, model, error, expected):
     uploads, submissions, logs = [], [], []
