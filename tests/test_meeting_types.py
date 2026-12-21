@@ -29,6 +29,41 @@ def test_independent_prompt_choices(kind, level):
         assert "支持或反对" in prompt and "回应" in prompt
 
 
+@pytest.mark.parametrize("level", ["brief", "standard", "detailed"])
+def test_report_groups_views_and_names_questions_by_subject(level):
+    prompt = build_minutes_prompt("测试", attendees=["陈卓", "许宁"], meeting_type="report",
+                                  detail_level=level)[1]["content"]
+    assert "姓名：观点" in prompt and "保留原说话人编号" in prompt
+    assert "没有问答就省略" in prompt
+    template = TEMPLATES["report"][level]
+    assert [line for line in template.splitlines() if line.startswith("- **")] == [
+        "- **汇报内容**", "- **主要观点**", "- **具体问题？**"]
+    assert template.count("## Follow-up\n") == 1
+    raw = """### 交接班
+- **汇报内容**
+  - 有三张重复派单。
+- **主要观点**
+  - 陈卓：先复查。
+  - 许宁：建议暂缓上线。
+- **涉及哪些班次？**
+  - 许宁：夜班也有吗？
+  - 陈卓：有一张。
+- **何时复测？**
+  - 许宁：今天能完成吗？
+  - 会上未答。
+## Follow-up
+| 事项 | 负责人 |
+|---|---|
+| 复查 | 陈卓 |
+"""
+    result = format_minutes_sections(raw, "report", level)
+    assert result.count("- ") == 4
+    assert "- **主要观点**  \n  陈卓：先复查。  \n  许宁：建议暂缓上线。" in result
+    assert "- **涉及哪些班次？**  \n  许宁：夜班也有吗？  \n  陈卓：有一张。" in result
+    assert "- **何时复测？**  \n  许宁：今天能完成吗？  \n  会上未答。\n## Follow-up" in result
+    assert format_minutes_sections(result, "report", level) == result
+
+
 def test_markdown_label_wrap_and_risk_section():
     raw = """## 议题讨论
 ### 议题 1

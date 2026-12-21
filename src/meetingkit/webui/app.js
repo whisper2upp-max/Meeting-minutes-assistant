@@ -176,7 +176,7 @@ function attendeeText(scope) {
 const meetingTypes = {
   general: ["通用", "按议题整理主要观点、结论和待办事项"],
   training: ["拉通与培训", "写清谁要做什么、怎么做、什么时候完成"],
-  report: ["汇报会", "逐项记录汇报、点评、提问与答复、会后要求"],
+  report: ["汇报会", "按主题整理汇报内容、各方观点和问答，汇总 Follow-up"],
   discussion: ["讨论会", "梳理遇到的困难、各方建议、分歧和解决办法"],
 };
 
