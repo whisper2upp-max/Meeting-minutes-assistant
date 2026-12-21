@@ -25,3 +25,7 @@ config.toml
 nohup.out
 *.pid
 *.log
+
+# 本地 Teams 导出脚本
+/*会议记录.docx
+/*会议记录.txt

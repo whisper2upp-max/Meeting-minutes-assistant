@@ -2,7 +2,7 @@
 
 > 会议纪要助手：同步录制会议内声与麦克风，或导入已有音视频，自动完成说话人分离、全文转写和结构化会议纪要。
 
-[![Version](https://img.shields.io/badge/version-0.3.1-6648b3.svg)](https://github.com/whisper2upp-max/Meeting-minutes-assistant/releases/latest)
+[![Version](https://img.shields.io/badge/version-0.3.2-6648b3.svg)](https://github.com/whisper2upp-max/Meeting-minutes-assistant/releases/latest)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-18213d.svg)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-0aa6b5.svg)
 
@@ -17,7 +17,7 @@
 | 平台 | 发布文件 | 首次启动 |
 | --- | --- | --- |
 | macOS | `会议纪要助手-macOS.zip` | 解压后将 App 移入“应用程序”，首次右键选择“打开” |
-| Windows | `Meeting-Minutes-Assistant-v0.3.1-Windows-x64-Setup.exe`（安装版） | 若 SmartScreen 提示，选择“更多信息 → 仍要运行” |
+| Windows | `Meeting-Minutes-Assistant-v0.3.2-Windows-x64-Setup.exe`（安装版） | 若 SmartScreen 提示，选择“更多信息 → 仍要运行” |
 
 详细说明：[功能使用手册](docs/使用说明.md) · [macOS 使用指南](docs/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E-macOS.md) · [Windows 使用指南](docs/%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E-Windows.md)
 
@@ -33,7 +33,8 @@
 - 在应用内直接编辑 Markdown 纪要，包含标题、列表、引用和可增删行列的表格。
 - 使用可视化标签维护本场及常用参会人；会后根据样例发言一键匹配“说话人1、2…”，并同步更新转写和纪要标签。
 - 会议音频、转写稿和纪要按会议分文件夹保存，支持断点续跑与历史管理。
-- 在纪要编辑页按需清理音频：可仅删除当前会议原始双轨并保留混合音频，也可删除当前或全部历史会议的所有程序音频；文字资料始终保留。
+- 导入音视频时可附加 Teams 会议脚本（DOCX 或 TXT），也可在纪要编辑页补导。先按发言内容和时间差校准原文，采用 Teams 姓名，再生成纪要。
+- 在工作台或编辑页预览并勾选多场会议，批量清理录音或移除会议。
 
 ## 会议工作区
 
@@ -64,7 +65,7 @@
 
 在纪要正文右键选择“粘贴”（Ctrl+V 或 ⌘V），可保留标题、粗体、列表和表格等格式。选择“粘贴为纯文本”可只取文字和换行。编辑时，右上角文件夹图标和“更多”菜单都打开当前会议的文件夹。编辑器会将可视内容序列化回 Markdown，导出文件可被常见 Markdown 阅读器正确渲染。在右侧“参会人”栏试听样例发言并确认每个说话人的姓名，匹配结果按会议保存。历史列表支持搜索、滚动和删除整个会议文件夹；删除前会明确确认影响范围。
 
-点击“更多 → 清理音频”可查看当前会议与全部历史会议占用的音频空间。推荐在确认转写和纪要无误后删除 `track_system.wav` 与 `track_mic.wav`，仅保留混合后的 `audio.wav`；也可以只删除某场会议或全部历史会议的所有程序音频。音频清理不会删除纪要、完整转写、JSON 或会议文件夹。
+在工作台点「批量清理」，或在纪要编辑页点「更多 → 批量清理」。可仅删除原始双轨并保留混合音频，也可清理所选会议的全部音频并保留文字。选择「移除整场会议」会永久删除对应的文件夹及其内所有文件。
 
 ## 首次使用
 
