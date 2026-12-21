@@ -293,3 +293,29 @@
   .document-head { flex-wrap: wrap; }
   .document-head > div:first-child { flex-basis: 100%; }
 }
+
+/* Meeting type and detail are independent choices. */
+.type-picker { margin: 16px 0; min-width: 0; }
+.type-picker > strong { display: block; margin-bottom: 8px; color: var(--ink-2); font-size: 13px; }
+.type-options { display: grid; grid-template-columns: .8fr 1.3fr 1fr 1fr; padding: 4px; gap: 3px; border-radius: 10px; background: #f2eff7; }
+.type-options label {
+  display: grid; place-items: center; position: relative; margin: 0; padding: 8px 2px;
+  border-radius: 7px; color: var(--soft); font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.type-options label:hover { color: var(--indigo); }
+.type-options input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.type-options label:has(:checked) { color: var(--indigo); background: white; box-shadow: 0 1px 5px #3929511a; }
+.type-options label:has(:focus-visible) { outline: 2px solid var(--indigo); }
+.type-options label:has(:disabled) { opacity: .6; cursor: default; }
+.type-hint { display: block; margin-top: 7px; color: var(--soft); font-size: 11px; line-height: 1.5; }
+.w-generation-popover { width: 370px; max-height: calc(100% - 75px); overflow: auto; gap: 10px; justify-content: space-between; }
+.w-generation-popover .type-picker { flex-basis: 100%; margin: 0; }
+.w-generation-popover .generation-copy { border-bottom: 1px solid var(--line); padding-bottom: 10px; margin: 0; }
+.w-generation-popover .generation-copy strong { font-size: 15px; }
+.w-generation-popover .generation-copy small { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
+.w-generation-popover .type-picker > strong { font-size: 12px; }
+.w-generation-popover .regenerate-button { font-size: 12px; }
+.w-generation-popover .detail-segments button { font-size: 12px; }
+.focus-editor .w-generation-popover:not([hidden]) { display: flex; }
+.minutes-editor li:has(> strong:first-child + br) { margin-block: 10px; }
+.generation-level-heading { flex-basis: 100%; font-size: 12px; color: var(--ink-2); }

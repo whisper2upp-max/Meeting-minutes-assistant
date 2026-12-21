@@ -77,7 +77,7 @@
     $('resumeLabel').textContent = session ? '继续上次编辑' : '开始第一场会议';
     $('resumeTitle').textContent = session ? sessionTitle(session) : '录下你的第一场会议';
     $('resumeMeta').textContent = session
-      ? [timeLabel(session), session.duration_seconds > 0 ? durationLabel(session) : '', (session.detail_label || '简要') + '纪要'].filter(Boolean).join(' · ')
+      ? [timeLabel(session), session.duration_seconds > 0 ? durationLabel(session) : '', formatChoice(session.meeting_type || 'general', session.detail_level || 'brief')].filter(Boolean).join(' · ')
       : '可以录制会议，也可以导入已有的音频或视频。';
     $('resumeStatus').textContent = session ? statusText(session) : '';
     $('resumeAction').innerHTML = (session ? '继续编辑 ' : '前往录制 ') + svg('arrow');
@@ -136,7 +136,7 @@
       const title = el('td'), name = el('div', 'w-meeting-name'), symbol = el('span', 'w-doc');
       symbol.innerHTML = svg('doc');
       const copy = el('div');
-      copy.append(el('strong', '', sessionTitle(session)), el('small', '', (session.attendees || []).join('、') || (session.detail_label || '简要') + '纪要'));
+      copy.append(el('strong', '', sessionTitle(session)), el('small', '', (session.attendees || []).join('、') || formatChoice(session.meeting_type || 'general', session.detail_level || 'brief')));
       name.append(symbol, copy);
       title.append(name);
       const status = el('td');
@@ -172,8 +172,30 @@
   function toggleFocus(force){const on=typeof force==='boolean'?force:!document.body.classList.contains('focus-editor');document.body.classList.toggle('focus-editor',on);focus.setAttribute('aria-pressed',String(on));focus.title=on?'退出专注模式（Esc）':'专注模式';focus.setAttribute('aria-label',focus.title);if(on&&state.activeView!=='minutes')setActiveView('minutes');}
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.open)toggleFocus(false);});
   const gen=$('minutesGenerationBar');gen.classList.add('w-generation-popover');gen.hidden=true;
-  const detailButton=button('纪要档位 ▾',()=>{gen.hidden=!gen.hidden;},'w-btn small');detailButton.id='wDetailButton';document.querySelector('.document-head').append(detailButton);
-  const originalGeneration=renderMinutesGeneration;renderMinutesGeneration=function(status){originalGeneration(status);detailButton.textContent=(detailLabels[state.activeDetailLevel]||'简要')+'纪要 ▾';};
+  const detailButton = button('纪要模板 ▾', () => {
+    gen.hidden = !gen.hidden;
+    detailButton.setAttribute('aria-expanded', String(!gen.hidden));
+  }, 'w-btn small');
+  detailButton.id = 'wDetailButton';
+  detailButton.title = '选择会议类型和详细程度';
+  detailButton.setAttribute('aria-controls', gen.id);
+  detailButton.setAttribute('aria-expanded', 'false');
+  document.querySelector('.document-head').append(detailButton);
+  function closeTemplatePicker() {
+    gen.hidden = true;
+    detailButton.setAttribute('aria-expanded', 'false');
+  }
+  document.addEventListener('click', e => {
+    if (!gen.contains(e.target) && !detailButton.contains(e.target)) closeTemplatePicker();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTemplatePicker(); });
+  const originalGeneration = renderMinutesGeneration;
+  renderMinutesGeneration = function(status) {
+    originalGeneration(status);
+    detailButton.disabled = !state.activeMinutes;
+    detailButton.textContent = (state.activeMinutes ? formatChoice(state.activeMeetingType, state.activeDetailLevel) : '纪要模板') + ' ▾';
+  };
+  renderMinutesGeneration(state.status || {});
   const titleInput=$('documentTitle');titleInput.maxLength=120;titleInput.title='点击修改会议标题，自动保存';
   let savedTitle='';
   titleInput.addEventListener('input',()=>{if(state.activeMinutes){markDirty();}});
@@ -339,13 +361,13 @@
   function saveSnapshot(){const path=state.activeMinutes;if(!path||!state.apiReady)return Promise.resolve(false);const title=titleInput.value.trim();if(!title)return Promise.resolve(false);const heading=$('minutesBody').firstElementChild;if(title!==savedTitle){if(heading?.tagName==='H1')heading.textContent=title;else $('minutesBody').prepend(el('h1','',title));updateWordCount();}const content=editorToMarkdown($('minutesBody')),rev=revision,decisions=Object.fromEntries(reviewItems().map(x=>[x.term,{decision:x.decision||'pending',replacement:x.replacement||'',source:x.source||''}]));const job=async()=>{try{await call('save_minutes',path,content,decisions,title);const session=state.sessions.find(x=>x.minutes===path);if(session)session.title=title;if(path===state.activeMinutes&&rev===revision){savedTitle=title;markSaved();}renderRecent();renderSessionList();return true;}catch(e){toast('保存失败：'+e.message);return false;}};queue=queue.then(job,job);return queue;}
   saveMinutes=async function(){clearTimeout(saveTimer);return saveSnapshot();};
   const dirty=markDirty;markDirty=function(){dirty();revision++;clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveSnapshot(),1200);};
-  const openBase=openMinutes;openMinutes=async function(path){if(state.dirty&&!await saveMinutes())return;stopAudio();if (!await openBase(path) || state.activeMinutes !== path) return false;savedTitle=titleInput.value;undo.clear();selectedTerm='';locationIndex=Object.create(null);renderProofreading(state.proofreading);gen.hidden=true;switchTab('review');loadContext();try{await savePrefs({last_minutes:path});}catch(e){toast(e.message);}renderRecent();return state.activeMinutes===path;};
+  const openBase=openMinutes;openMinutes=async function(path){if(state.dirty&&!await saveMinutes())return;stopAudio();if (!await openBase(path) || state.activeMinutes !== path) return false;savedTitle=titleInput.value;undo.clear();selectedTerm='';locationIndex=Object.create(null);renderProofreading(state.proofreading);closeTemplatePicker();switchTab('review');loadContext();try{await savePrefs({last_minutes:path});}catch(e){toast(e.message);}renderRecent();return state.activeMinutes===path;};
   document.addEventListener('stopPreview',stopAudio);
   document.addEventListener('audioRemoved',()=>{if(state.activeMinutes)loadContext();});
   document.addEventListener('meetingsRemoved',e=>{
     if(e.detail.includes(prefs.last_minutes)) savePrefs({last_minutes:''}).catch(()=>{});
   });
-  const clearBase=clearEditor;clearEditor=function(){clearTimeout(saveTimer);undo.clear();gen.hidden=true;stopAudio();loadToken++;clearBase();segments=speakers=null;renderProofreading({uncertain:[]});peoplePane.textContent=sourcePane.textContent='选择会议后显示';};
+  const clearBase=clearEditor;clearEditor=function(){clearTimeout(saveTimer);undo.clear();closeTemplatePicker();stopAudio();loadToken++;clearBase();segments=speakers=null;renderProofreading({uncertain:[]});peoplePane.textContent=sourcePane.textContent='选择会议后显示';};
   document.querySelector('.editor-footer>span').textContent='更改自动保存到本机';
 
   const editor = $('minutesBody');

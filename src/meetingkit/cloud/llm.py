@@ -10,8 +10,8 @@ from typing import Callable, List, Optional
 
 from openai import OpenAI, APIConnectionError, APIStatusError, RateLimitError
 
-from ..prompt import (DEFAULT_DETAIL_LEVEL, build_minutes_prompt,
-                      normalize_detail_level)
+from ..prompt import (DEFAULT_DETAIL_LEVEL, DEFAULT_MEETING_TYPE, build_minutes_prompt,
+                      format_minutes_sections, normalize_detail_level, normalize_meeting_type)
 from ..workspace import matching_terms, read_workspace
 from ..tls import certificate_error_help, is_certificate_verification_error
 
@@ -101,13 +101,15 @@ def generate_minutes(
     progress: Optional[Progress] = None,
     teams_calibrated: bool = False,
     previous_draft: str = "",
+    meeting_type: str = DEFAULT_MEETING_TYPE,
 ) -> str:
     attendees = [a.strip() for a in (attendees or []) if a.strip()]
     detail_level = normalize_detail_level(detail_level)
+    meeting_type = normalize_meeting_type(meeting_type)
     model = resolve_minutes_model(model, detail_level)
     messages = build_minutes_prompt(
         transcript_md, attendees=attendees, meeting_title=meeting_title,
-        started_at=started_at, detail_level=detail_level,
+        started_at=started_at, detail_level=detail_level, meeting_type=meeting_type,
         teams_calibrated=teams_calibrated, previous_draft=previous_draft,
     )
 
@@ -136,7 +138,7 @@ def generate_minutes(
             content = (resp.choices[0].message.content or "").strip()
             if not content:
                 raise RuntimeError("模型返回了空内容")
-            content = _strip_code_fence(content)
+            content = format_minutes_sections(_strip_code_fence(content), meeting_type, detail_level)
             if teams_calibrated and attendees:
                 content = re.sub(r"(?m)^[-*] (?:\*\*)?参会人[：:].*$",
                                  lambda _: "- 参会人：" + "、".join(attendees), content, count=1)

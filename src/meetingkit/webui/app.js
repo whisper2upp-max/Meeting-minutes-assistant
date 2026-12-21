@@ -21,6 +21,7 @@ const state = {
   speakerMapping: {},
   attendees: { record: [], import: [], settings: [] },
   attendeeSuggestions: [],
+  activeMeetingType: "general",
   activeDetailLevel: "brief",
   targetDetailLevel: "brief",
   minutesModel: "",
@@ -170,6 +171,47 @@ function commitAttendeeInput(scope) {
 
 function attendeeText(scope) {
   return (state.attendees[scope] || []).join("\n");
+}
+
+const meetingTypes = {
+  general: ["通用", "按议题整理主要观点、结论和待办事项"],
+  training: ["拉通与培训", "写清谁要做什么、怎么做、什么时候完成"],
+  report: ["汇报会", "逐项记录汇报、点评、提问与答复、会后要求"],
+  discussion: ["讨论会", "梳理遇到的困难、各方建议、分歧和解决办法"],
+};
+
+function selectedType(scope) {
+  return $(scope).querySelector("input:checked")?.value || "general";
+}
+
+function setType(scope, type) {
+  const box = $(scope);
+  const key = Object.hasOwn(meetingTypes, type) ? type : "general";
+  box.querySelector('input[value="' + key + '"]').checked = true;
+  box.querySelector(".type-hint").textContent = meetingTypes[key][1];
+}
+
+function initTypePicker(scope) {
+  const box = $(scope);
+  for (const [key, [label, hint]] of Object.entries(meetingTypes)) {
+    const option = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = scope;
+    radio.value = key;
+    radio.addEventListener("change", () => {
+      setType(scope, key);
+      if (scope === "typeEditor") renderMinutesGeneration(state.status || {});
+    });
+    option.title = hint;
+    option.append(radio, document.createTextNode(label));
+    box.querySelector(".type-options").append(option);
+  }
+  setType(scope, "general");
+}
+
+function formatChoice(type, detail) {
+  return meetingTypes[type][0] + " · " + detailLabels[detail];
 }
 
 function selectedDetail(groupId) {
@@ -326,6 +368,7 @@ function renderMinutesGeneration(status = state.status || {}) {
   const currentTask = statusTargetsActiveSession(status);
   const regenerating = enabled && currentTask && status.phase === "processing" && status.stage === "minutes";
   qa("[data-editor-detail]").forEach((button) => { button.disabled = !enabled || regenerating; });
+  $("typeEditor").querySelectorAll("input").forEach(radio => { radio.disabled = !enabled || regenerating; });
   const teamButton = $("editTeams");
   if (teamButton.closest(".editor-workspace")) teamButton.closest(".editor-workspace").inert = regenerating && Boolean(state.teamsTask);
   teamButton.disabled = !enabled || ["recording", "processing"].includes(status.phase);
@@ -336,7 +379,7 @@ function renderMinutesGeneration(status = state.status || {}) {
   button.classList.toggle("processing", regenerating);
   if (!enabled) {
     button.textContent = "按此档重新生成";
-    $("minutesDetailMeta").textContent = "选择档位后可直接重新生成，不重复转写";
+    $("minutesDetailMeta").textContent = "选择类型和详细程度，无需重新转写";
     return;
   }
   if (regenerating) {
@@ -350,14 +393,12 @@ function renderMinutesGeneration(status = state.status || {}) {
     return;
   }
 
-  const current = detailLabels[state.activeDetailLevel] || detailLabels.brief;
-  const target = detailLabels[state.targetDetailLevel] || detailLabels.brief;
-  const model = state.minutesModel ? ` · ${state.minutesModel}` : "";
-  const history = state.minutesHistoryCount ? ` · 已备份 ${state.minutesHistoryCount} 版` : "";
-  $("minutesDetailMeta").textContent = state.targetDetailLevel === state.activeDetailLevel
-    ? `当前为${current}${model}${history}`
-    : `当前为${current}${model}${history}；将改为${target}`;
-  button.textContent = state.targetDetailLevel === state.activeDetailLevel ? "重新生成当前档" : `改为${target}并重新生成`;
+  const current = formatChoice(state.activeMeetingType, state.activeDetailLevel);
+  const target = formatChoice(selectedType("typeEditor"), state.targetDetailLevel);
+  const model = state.minutesModel ? " · " + state.minutesModel : "";
+  const history = state.minutesHistoryCount ? " · 已备份 " + state.minutesHistoryCount + " 版" : "";
+  $("minutesDetailMeta").textContent = "当前为" + current + model + history;
+  button.textContent = current === target ? "重新生成" : "按所选模板生成";
 }
 
 function renderHeaderStatus(status) {
@@ -397,7 +438,7 @@ function renderRecorder(status) {
   $("micCaptureLabel").textContent = micCaptureEnabled ? "暂停外录" : "恢复外录";
   $("micCaptureState").textContent = micCaptureEnabled ? "麦克风正在录入" : "麦克风不会写入";
   $("titleInput").disabled = busy;
-  qa('[data-attendee-editor="record"] input, [data-attendee-editor="record"] button, [data-attendee-editor="import"] input, [data-attendee-editor="import"] button, #attendeesRecSuggestions button, #attendeesImpSuggestions button, #detailRec input, #detailImp input')
+  qa('[data-attendee-editor="record"] input, [data-attendee-editor="record"] button, [data-attendee-editor="import"] input, [data-attendee-editor="import"] button, #attendeesRecSuggestions button, #attendeesImpSuggestions button, #detailRec input, #detailImp input, #typeRec input, #typeImp input')
     .forEach((control) => { control.disabled = busy; });
   ["micSelect", "btnRefresh"].forEach((id) => { $(id).disabled = busy || micTesting; });
   $("micTestRow").classList.toggle("hidden", !status.is_windows);
@@ -564,6 +605,7 @@ async function startRecording() {
     $("micSelect").value || "",
     attendeeText("record"),
     selectedDetail("detailRec"),
+    selectedType("typeRec"),
   );
   if (result.need_setup) {
     openOverlay("setupOverlay");
@@ -646,7 +688,7 @@ async function chooseImportFile() {
 async function startImport() {
   if (!state.importPath) return;
   commitAttendeeInput("import");
-  const result = await api().process_file(state.importPath, attendeeText("import"), selectedDetail("detailImp"), state.teamsFile?.path || "");
+  const result = await api().process_file(state.importPath, attendeeText("import"), selectedDetail("detailImp"), state.teamsFile?.path || "", selectedType("typeImp"));
   if (!result.ok) toast(result.error);
 }
 
@@ -694,6 +736,13 @@ function markdownToHtml(markdown) {
 
   lines.forEach((raw, index) => {
     const trimmed = raw.trim();
+    // A hard break followed by an indented continuation stays inside the same list item.
+    if (list && /^ {2,}\S/.test(raw) && /  $/.test(lines[index - 1]) &&
+        !/^([-*]|\d+[.)])\s/.test(trimmed)) {
+      const last = output.length - 1;
+      output[last] = output[last].slice(0, -5) + "<br>" + inlineMarkdown(trimmed) + "</li>";
+      return;
+    }
     if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
       closeList();
       if (/^\|?[\s|:-]+\|?$/.test(trimmed)) return;
@@ -784,7 +833,11 @@ function editorToMarkdown(root) {
     } else if (["UL", "OL"].includes(tag)) {
       const items = [...node.children]
         .filter((child) => child.nodeName === "LI")
-        .map((item, index) => `${tag === "OL" ? `${index + 1}.` : "-"} ${inlineToMarkdown(item).trim()}`);
+        .map((item, index) => {
+          const marker = tag === "OL" ? (index + 1) + "." : "-";
+          const text = inlineToMarkdown(item).trim().replace(/  \n/g, "  \n" + " ".repeat(marker.length + 1));
+          return marker + " " + text;
+        });
       if (items.length) blocks.push(items.join("\n"));
     } else if (tag === "TABLE") {
       const tableLines = [];
@@ -922,6 +975,8 @@ function clearEditor() {
   state.minutesModel = "";
   state.minutesHistoryCount = 0;
   state.dirty = false;
+  state.activeMeetingType = "general";
+  setType("typeEditor", state.activeMeetingType);
   setEditorDetail("brief", true);
   $("minutesBody").classList.add("empty");
   $("minutesBody").innerHTML = '<div class="editor-empty"><span><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></svg></span><strong>选择左侧会议纪要</strong><small>这里可以直接编辑标题、段落、列表和行动项表格。</small></div>';
@@ -929,7 +984,7 @@ function clearEditor() {
   $("minutesPath").textContent = "纪要保存在本机输出目录";
   $("documentTime").textContent = "—";
   $("documentWords").textContent = "0 字";
-  $("minutesDetailMeta").textContent = "选择档位后可直接重新生成，不重复转写";
+  $("minutesDetailMeta").textContent = "选择类型和详细程度，无需重新转写";
   $("saveState").className = "save-state";
   $("saveState").innerHTML = "<i></i> 未选择纪要";
   setEditorEnabled(false);
@@ -1066,6 +1121,8 @@ async function openMinutes(path) {
   state.hasTeams = Boolean(result.teams);
   state.minutesModel = result.minutes_model || "";
   state.minutesHistoryCount = Number(result.history_count) || 0;
+  state.activeMeetingType = result.meeting_type || "general";
+  setType("typeEditor", state.activeMeetingType);
   setEditorDetail(result.detail_level || "brief", true);
   state.dirty = false;
   $("minutesBody").classList.remove("empty");
@@ -1190,13 +1247,11 @@ async function regenerateMinutes() {
     if (!await saveMinutes()) return;
   }
   const target = state.targetDetailLevel;
-  const label = detailLabels[target] || detailLabels.brief;
-  const sameLevel = target === state.activeDetailLevel;
-  const copy = sameLevel
-    ? `确定重新生成一版${label}纪要吗？当前纪要会先备份到本场会议的“纪要历史版本”文件夹。`
-    : `确定将当前纪要改为${label}档并重新生成吗？不会重复上传或转写，当前纪要会先备份。`;
+  const type = selectedType("typeEditor");
+  const label = formatChoice(type, target);
+  const copy = "按「" + label + "」重新生成纪要？原稿会备份到本场会议的「纪要历史版本」，无需重新上传或转写。";
   if (!window.confirm(copy)) return;
-  const result = await api().regenerate_minutes(state.activeMinutes, target);
+  const result = await api().regenerate_minutes(state.activeMinutes, target, "", type);
   if (!result.ok) return toast(result.error || "无法重新生成纪要");
   state.handledResult = null;
   toast(`正在生成${label}纪要，可继续留在当前页面等待`);
@@ -1715,6 +1770,7 @@ async function initializeDesktop() {
   window.setInterval(pollStatus, 650);
 }
 
+["typeRec", "typeImp", "typeEditor"].forEach(initTypePicker);
 bindEvents();
 setEditorEnabled(false);
 window.addEventListener("pywebviewready", initializeDesktop, { once: true });

@@ -26,8 +26,8 @@ from .. import pipeline as pipeline_mod
 from ..cloud import llm as llm_mod
 from ..cloud import transcribe as transcribe_mod
 from ..config import Config, load_config, save_config
-from ..prompt import (DEFAULT_DETAIL_LEVEL, detail_level_info,
-                      normalize_detail_level)
+from ..prompt import (DEFAULT_DETAIL_LEVEL, DEFAULT_MEETING_TYPE, MEETING_TYPES,
+                      detail_level_info, normalize_detail_level, normalize_meeting_type)
 
 IS_WINDOWS = sys.platform == "win32"
 IS_MACOS = sys.platform == "darwin"
@@ -51,6 +51,7 @@ class UiState:
         self.started_at: Optional[datetime] = None
         self.meeting_title = ""
         self.meeting_detail_level = DEFAULT_DETAIL_LEVEL
+        self.meeting_type = DEFAULT_MEETING_TYPE
         self.devices = {"microphones": [], "system_sources": [],
                         "default_microphone": ""}
         self.mic_monitor = None
@@ -309,7 +310,8 @@ class Api:
             return {"ok": False, "error": f"停止麦克风测试失败：{exc}"}
 
     def start_recording(self, title: str = "", system_source: str = "", microphone: str = "",
-                        attendees: str = "", detail_level: str = DEFAULT_DETAIL_LEVEL) -> dict:
+                        attendees: str = "", detail_level: str = DEFAULT_DETAIL_LEVEL,
+                        meeting_type: str = DEFAULT_MEETING_TYPE) -> dict:
         if _state.busy():
             return {"ok": False, "error": "当前有任务进行中"}
         self.stop_mic_test()
@@ -329,6 +331,7 @@ class Api:
                    error=None, result=None, session_dir=None, started_at=datetime.now(),
                    meeting_title=title, meeting_attendees=meeting_attendees,
                    meeting_detail_level=normalize_detail_level(detail_level),
+                   meeting_type=normalize_meeting_type(meeting_type),
                    mic_capture_enabled=True)
         _spawn(self._record_worker, title)
         return {"ok": True}
@@ -445,7 +448,8 @@ class Api:
             return {"ok": False, "error": f"读取 Teams 脚本失败：{exc}"}
 
     def process_file(self, path: str, attendees: str = "",
-                     detail_level: str = DEFAULT_DETAIL_LEVEL, teams_path: str = "") -> dict:
+                     detail_level: str = DEFAULT_DETAIL_LEVEL, teams_path: str = "",
+                     meeting_type: str = DEFAULT_MEETING_TYPE) -> dict:
         if _state.busy():
             return {"ok": False, "error": "当前有任务进行中"}
         try:
@@ -464,6 +468,7 @@ class Api:
         _state.set(meeting_attendees=meeting_attendees,
                    meeting_title="",
                    meeting_detail_level=normalize_detail_level(detail_level),
+                   meeting_type=normalize_meeting_type(meeting_type),
                    phase="processing", stage="prepare", detail=str(p.name),
                    error=None, result=None, session_dir=None)
         _spawn(self._process_worker, None, p, cues)
@@ -511,7 +516,7 @@ class Api:
             minutes = pipeline_mod.run_pipeline(
                 audio_path, cfg, session_dir=session, title=title,
                 started_at=_state.started_at, attendees=_state.meeting_attendees,
-                detail_level=_state.meeting_detail_level,
+                detail_level=_state.meeting_detail_level, meeting_type=_state.meeting_type,
                 progress=self._pipeline_progress, **({"teams_cues": cues} if cues else {}))
             _state.set(phase="done",
                        result={"minutes": str(minutes),
@@ -529,7 +534,8 @@ class Api:
         self.stop_mic_test()
         _state.set(phase="idle", stage="", detail="", error=None, result=None,
                    session_dir=None, started_at=None, meeting_title="",
-                   meeting_attendees=[], meeting_detail_level=DEFAULT_DETAIL_LEVEL)
+                   meeting_attendees=[], meeting_detail_level=DEFAULT_DETAIL_LEVEL,
+                   meeting_type=DEFAULT_MEETING_TYPE)
         return {"ok": True}
 
     # ---------- 文件 / 目录 ----------
@@ -825,6 +831,7 @@ class Api:
                 "transcript": str(transcript) if transcript.exists() else "",
                 "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
                 "detail_level": detail["value"],
+                "meeting_type": metadata["meeting_type"],
                 "detail_label": detail["label"],
                 "minutes_model": metadata["minutes_model"],
                 "attendees": metadata["attendees"],
@@ -1001,7 +1008,8 @@ class Api:
             return {"ok": False, "error": f"保存说话人匹配失败：{exc}"}
 
     def regenerate_minutes(self, path: str,
-                           detail_level: str = DEFAULT_DETAIL_LEVEL, teams_path: str = "") -> dict:
+                           detail_level: str = DEFAULT_DETAIL_LEVEL, teams_path: str = "",
+                           meeting_type: Optional[str] = None) -> dict:
         """基于已保存转写异步重新生成纪要，不重复上传和转写。"""
         try:
             if _state.busy():
@@ -1018,6 +1026,9 @@ class Api:
             cues = teams.parse(Path(teams_path)) if teams_path else None
             level = normalize_detail_level(detail_level)
             info = detail_level_info(level)
+            if meeting_type is None:
+                meeting_type = pipeline_mod.load_session_metadata(minutes.parent)["meeting_type"]
+            meeting_type = normalize_meeting_type(meeting_type)
             _state.set(
                 phase="processing",
                 stage="minutes",
@@ -1025,15 +1036,16 @@ class Api:
                 error=None,
                 result=None,
                 session_dir=minutes.parent,
-                meeting_detail_level=level,
+                meeting_detail_level=level, meeting_type=meeting_type,
             )
-            _state.log(f"纪要重生成｜目标详细程度：{info['label']}（不重复上传和转写）")
-            _spawn(self._regenerate_minutes_worker, minutes, level, cues)
+            _state.log(f"纪要重生成｜模板：{MEETING_TYPES[meeting_type]} · {info['label']}（不重复上传和转写）")
+            _spawn(self._regenerate_minutes_worker, minutes, level, cues, meeting_type)
             return {"ok": True, "detail_level": level, "detail_label": info["label"]}
         except Exception as exc:
             return {"ok": False, "error": f"无法重新生成纪要：{exc}"}
 
-    def _regenerate_minutes_worker(self, minutes: Path, detail_level: str, cues=None) -> None:
+    def _regenerate_minutes_worker(self, minutes: Path, detail_level: str, cues=None,
+                                   meeting_type: str = DEFAULT_MEETING_TYPE) -> None:
         try:
             cfg = _state.cfg
             metadata = pipeline_mod.load_session_metadata(minutes.parent)
@@ -1066,7 +1078,7 @@ class Api:
                 attendees=attendees,
                 meeting_title=metadata["title"],
                 started_at=started_at,
-                detail_level=detail_level,
+                detail_level=detail_level, meeting_type=meeting_type,
                 base_url=cfg.llm_base_url(),
                 progress=self._pipeline_progress,
             )
@@ -1086,7 +1098,7 @@ class Api:
 
             pipeline_mod.store_minutes(
                 minutes.parent, generated, files, attendees=attendees, detail_level=detail_level,
-                minutes_model=llm_mod.resolve_minutes_model(cfg.llm_model, detail_level))
+                meeting_type=meeting_type, minutes_model=llm_mod.resolve_minutes_model(cfg.llm_model, detail_level))
             _state.set(
                 phase="done", meeting_attendees=attendees,
                 stage="minutes",
@@ -1256,6 +1268,7 @@ class Api:
                     _state.meeting_title = ""
                     _state.meeting_attendees = []
                     _state.meeting_detail_level = DEFAULT_DETAIL_LEVEL
+                    _state.meeting_type = DEFAULT_MEETING_TYPE
             _state.log(f"已永久删除会议文件夹：{session.name}")
             return {"ok": True, "deleted": str(session)}
         except Exception as exc:
@@ -1302,6 +1315,7 @@ class Api:
                             "minutes": str(m),
                             "transcript": str(transcript) if transcript.exists() else "",
                             "detail_level": detail["value"],
+                            "meeting_type": metadata["meeting_type"],
                             "detail_label": detail["label"],
                             "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%m-%d %H:%M"),
                             "mtime_ts": st.st_mtime,

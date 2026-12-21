@@ -27,7 +27,8 @@ from .audio.base import read_wav_mono, resample, rms_normalize, write_wav_mono, 
 from .cloud import transcribe as transcribe_mod
 from .cloud import llm as llm_mod
 from .config import Config
-from .prompt import DEFAULT_DETAIL_LEVEL, normalize_detail_level
+from .prompt import (DEFAULT_DETAIL_LEVEL, DEFAULT_MEETING_TYPE, normalize_detail_level,
+                     normalize_meeting_type)
 
 Progress = Callable[[str, str], None]
 
@@ -75,6 +76,7 @@ def load_session_metadata(session_dir: Path) -> dict:
         "started_at": str(payload.get("started_at", "") or "").strip(),
         "attendees": clean_attendees(payload.get("attendees", [])),
         "detail_level": normalize_detail_level(payload.get("detail_level", "")),
+        "meeting_type": normalize_meeting_type(payload.get("meeting_type", "")),
         "minutes_model": str(payload.get("minutes_model", "") or "").strip(),
     }
 
@@ -90,6 +92,7 @@ def save_session_metadata(session_dir: Path, **changes) -> Path:
     payload["started_at"] = str(payload.get("started_at", "") or "").strip()
     payload["attendees"] = clean_attendees(payload.get("attendees", []))
     payload["detail_level"] = normalize_detail_level(payload.get("detail_level", ""))
+    payload["meeting_type"] = normalize_meeting_type(payload.get("meeting_type", ""))
     payload["minutes_model"] = str(payload.get("minutes_model", "") or "").strip()
     payload["updated_at"] = datetime.now().isoformat(timespec="seconds")
     path = session_dir / SESSION_META_JSON
@@ -206,6 +209,7 @@ def run_pipeline(
     attendees: Optional[list] = None,
     detail_level: str = DEFAULT_DETAIL_LEVEL,
     teams_cues=None,
+    meeting_type: str = DEFAULT_MEETING_TYPE,
 ) -> Path:
     """完整处理一个音频文件，返回纪要文件路径。已完成的步骤自动跳过。
 
@@ -220,6 +224,7 @@ def run_pipeline(
     meeting_attendees = teams.attendees(teams_cues) if teams_cues else clean_attendees(
         attendees if attendees is not None else cfg.attendees)
     detail_level = normalize_detail_level(detail_level)
+    meeting_type = normalize_meeting_type(meeting_type)
     minutes_model = llm_mod.resolve_minutes_model(cfg.llm_model, detail_level)
     save_session_metadata(
         session_dir,
@@ -228,6 +233,7 @@ def run_pipeline(
         attendees=meeting_attendees,
         detail_level=detail_level,
         minutes_model=minutes_model,
+        meeting_type=meeting_type,
     )
 
     audio_path = prepare_audio(input_path, session_dir, progress)
@@ -270,6 +276,7 @@ def run_pipeline(
             detail_level=detail_level,
             base_url=cfg.llm_base_url(),
             progress=progress,
+            **({"meeting_type": meeting_type} if meeting_type != DEFAULT_MEETING_TYPE else {}),
             **({"teams_calibrated": True} if teams_cues else {}),
         )
         store_minutes(session_dir, minutes, files, attendees=meeting_attendees)
