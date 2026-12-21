@@ -299,6 +299,11 @@ svg { width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-widt
 .field { margin-bottom: 16px; }
 .field label { margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; color: var(--ink-2); font-size: 11px; font-weight: 750; }
 .field label small { color: var(--muted); font-weight: 550; }
+.model-routing { grid-column: 1 / -1; margin: -6px 0 16px; font-size: 12px; line-height: 1.6; }
+.model-routing small { display: block; color: var(--muted); font-size: 11px; }
+.model-routing label { display: flex; align-items: center; gap: 7px; font-weight: 650; margin: 10px 0 2px; cursor: pointer; }
+.model-routing input { accent-color: var(--indigo); margin: 0; width: 15px; height: 15px; }
+.model-routing label:has(input:disabled) { color: var(--muted); cursor: default; }
 .field input, .field select, .field textarea, .session-search input, .document-head input {
   width: 100%;
   outline: 0;

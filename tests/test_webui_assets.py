@@ -21,7 +21,7 @@ def test_home_contains_guide_changelog_and_version():
 
     assert 'id="guideOverlay"' in html
     assert 'id="changelogOverlay"' in html
-    assert "v0.3.1" in html
+    assert "v0.4.0" in html
     assert 'data-view-panel="minutes"' in html
 
 
@@ -41,7 +41,7 @@ def test_editor_has_complete_heading_table_and_delete_controls():
     assert "overflow-y: scroll" in css
 
 
-def test_audio_cleanup_controls_cover_safe_per_session_and_global_scopes():
+def test_cleanup_uses_explicit_selection_and_preview():
     html = (WEBUI / "index.html").read_text(encoding="utf-8")
     javascript = (WEBUI / "app.js").read_text(encoding="utf-8")
     css = (WEBUI / "styles.css").read_text(encoding="utf-8")
@@ -50,11 +50,12 @@ def test_audio_cleanup_controls_cover_safe_per_session_and_global_scopes():
     assert 'id="audioCleanupOverlay"' in html
     assert 'data-audio-cleanup-scope="session_raw"' in html
     assert 'data-audio-cleanup-scope="session_all"' in html
-    assert 'data-audio-cleanup-scope="all_sessions"' in html
-    assert "get_audio_cleanup_info" in javascript
-    assert "cleanup_audio" in javascript
+    assert 'data-audio-cleanup-scope="meeting"' in html
+    assert "list_cleanup_sessions" in javascript
+    assert 'id="batchAll"' in html and 'id="batchPreview"' in html
+    assert "cleanup_selected" in javascript
     assert "音频删除后无法恢复" in javascript
-    assert ".audio-cleanup-option.selected" in css
+    assert "removeFromWorkspace" in javascript
 
 
 def test_record_and_import_share_compact_progress_stack():
@@ -177,12 +178,12 @@ def test_release_builds_embed_version_metadata():
     assert '--version-file assets\\version_info.txt' in workflow
     assert '--version-file assets\\version_info.txt' in windows_script
     for content in (workflow, macos_script):
-        assert "Set :CFBundleShortVersionString 0.3.1" in content
-        assert "Set :CFBundleVersion 0.3.1" in content
-    assert "filevers=(0, 3, 1, 0)" in windows_version
-    assert "prodvers=(0, 3, 1, 0)" in windows_version
-    assert "StringStruct('FileVersion', '0.3.1')" in windows_version
-    assert "StringStruct('ProductVersion', '0.3.1')" in windows_version
+        assert "Set :CFBundleShortVersionString 0.4.0" in content
+        assert "Set :CFBundleVersion 0.4.0" in content
+    assert "filevers=(0, 4, 0, 0)" in windows_version
+    assert "prodvers=(0, 4, 0, 0)" in windows_version
+    assert "StringStruct('FileVersion', '0.4.0')" in windows_version
+    assert "StringStruct('ProductVersion', '0.4.0')" in windows_version
 
 
 def test_windows_release_uses_native_certificate_store():

@@ -20,14 +20,14 @@ from typing import List, Optional
 
 import webview
 
-from .. import __version__
+from .. import __version__, teams
 from .. import audio as audio_mod
 from .. import pipeline as pipeline_mod
 from ..cloud import llm as llm_mod
 from ..cloud import transcribe as transcribe_mod
 from ..config import Config, load_config, save_config
-from ..prompt import (DEFAULT_DETAIL_LEVEL, detail_level_info,
-                      normalize_detail_level)
+from ..prompt import (DEFAULT_DETAIL_LEVEL, DEFAULT_MEETING_TYPE, MEETING_TYPES,
+                      detail_level_info, normalize_detail_level, normalize_meeting_type)
 
 IS_WINDOWS = sys.platform == "win32"
 IS_MACOS = sys.platform == "darwin"
@@ -51,6 +51,7 @@ class UiState:
         self.started_at: Optional[datetime] = None
         self.meeting_title = ""
         self.meeting_detail_level = DEFAULT_DETAIL_LEVEL
+        self.meeting_type = DEFAULT_MEETING_TYPE
         self.devices = {"microphones": [], "system_sources": [],
                         "default_microphone": ""}
         self.mic_monitor = None
@@ -239,6 +240,7 @@ class Api:
             "api_key": c.api_key,
             "api_host": c.api_host,
             "transcribe_model": c.transcribe_model,
+            "glossary_hotwords": c.glossary_hotwords,
             "llm_model": c.llm_model,
             "attendees": list(c.attendees),
             "output_dir": str(c.resolved_output_dir()),
@@ -251,7 +253,7 @@ class Api:
             c = _state.cfg
             c.api_key = str(data.get("api_key", "")).strip()
             c.api_host = str(data.get("api_host", "")).strip()
-            c.transcribe_model = str(data.get("transcribe_model", c.transcribe_model)).strip() or c.transcribe_model
+            c.glossary_hotwords = bool(data.get("glossary_hotwords", c.glossary_hotwords))
             c.llm_model = str(data.get("llm_model", c.llm_model)).strip() or c.llm_model
             raw_attendees = data.get("attendees", c.attendees)
             if isinstance(raw_attendees, str):
@@ -309,7 +311,8 @@ class Api:
             return {"ok": False, "error": f"停止麦克风测试失败：{exc}"}
 
     def start_recording(self, title: str = "", system_source: str = "", microphone: str = "",
-                        attendees: str = "", detail_level: str = DEFAULT_DETAIL_LEVEL) -> dict:
+                        attendees: str = "", detail_level: str = DEFAULT_DETAIL_LEVEL,
+                        meeting_type: str = DEFAULT_MEETING_TYPE) -> dict:
         if _state.busy():
             return {"ok": False, "error": "当前有任务进行中"}
         self.stop_mic_test()
@@ -329,6 +332,7 @@ class Api:
                    error=None, result=None, session_dir=None, started_at=datetime.now(),
                    meeting_title=title, meeting_attendees=meeting_attendees,
                    meeting_detail_level=normalize_detail_level(detail_level),
+                   meeting_type=normalize_meeting_type(meeting_type),
                    mic_capture_enabled=True)
         _spawn(self._record_worker, title)
         return {"ok": True}
@@ -346,7 +350,7 @@ class Api:
         prev_output = None
         try:
             cfg = _state.cfg
-            session = pipeline_mod.new_session_dir(cfg.resolved_output_dir(), title)
+            session = pipeline_mod.new_session_dir(cfg.resolved_output_dir().resolve(), title)
             _state.set(session_dir=session)
             _state.log(f"会话目录：{session}")
             if IS_MACOS and not os.environ.get("MEETINGKIT_AUTOTEST_RAW"):
@@ -430,10 +434,29 @@ class Api:
             _state.log(f"选择文件失败：{exc}")
         return ""
 
+    def pick_teams_transcript(self) -> dict:
+        try:
+            paths = _window.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=False,
+                file_types=("Teams 会议脚本 (*.docx;*.txt)",))
+            if not paths:
+                return {"ok": False}
+            path = paths if isinstance(paths, str) else paths[0]
+            cues = teams.parse(Path(path))
+            return {"ok": True, "path": str(path), "count": len(cues),
+                    "names": teams.attendees(cues)}
+        except Exception as exc:
+            return {"ok": False, "error": f"读取 Teams 脚本失败：{exc}"}
+
     def process_file(self, path: str, attendees: str = "",
-                     detail_level: str = DEFAULT_DETAIL_LEVEL) -> dict:
+                     detail_level: str = DEFAULT_DETAIL_LEVEL, teams_path: str = "",
+                     meeting_type: str = DEFAULT_MEETING_TYPE) -> dict:
         if _state.busy():
             return {"ok": False, "error": "当前有任务进行中"}
+        try:
+            cues = teams.parse(Path(teams_path)) if teams_path else None
+        except Exception as exc:
+            return {"ok": False, "error": f"读取 Teams 脚本失败：{exc}"}
         self.stop_mic_test()
         p = Path(path).expanduser()
         if not p.exists():
@@ -441,12 +464,15 @@ class Api:
         meeting_attendees = pipeline_mod.clean_attendees(
             re.split(r"[\n,，;；]+", attendees) if isinstance(attendees, str) else attendees
         )
+        if cues:
+            meeting_attendees = teams.attendees(cues)
         _state.set(meeting_attendees=meeting_attendees,
                    meeting_title="",
                    meeting_detail_level=normalize_detail_level(detail_level),
+                   meeting_type=normalize_meeting_type(meeting_type),
                    phase="processing", stage="prepare", detail=str(p.name),
                    error=None, result=None, session_dir=None)
-        _spawn(self._process_worker, None, p)
+        _spawn(self._process_worker, None, p, cues)
         return {"ok": True}
 
     # ---------- 管线 ----------
@@ -457,7 +483,7 @@ class Api:
         _state.set(stage=stage, detail=detail)
         _state.log(f"{stage}｜{detail}" if detail else stage)
 
-    def _process_worker(self, rec, import_path: Optional[Path]) -> None:
+    def _process_worker(self, rec, import_path: Optional[Path], cues=None) -> None:
         try:
             cfg = _state.cfg
             if not cfg.effective_api_key():
@@ -465,7 +491,7 @@ class Api:
             title = _state.meeting_title
             if import_path is not None:
                 _state.log(f"导入文件：{import_path}")
-                session = pipeline_mod.new_session_dir(cfg.resolved_output_dir(), "")
+                session = pipeline_mod.new_session_dir(cfg.resolved_output_dir().resolve(), "")
                 _state.set(session_dir=session, started_at=datetime.now())
                 audio_path = import_path
             else:
@@ -491,8 +517,8 @@ class Api:
             minutes = pipeline_mod.run_pipeline(
                 audio_path, cfg, session_dir=session, title=title,
                 started_at=_state.started_at, attendees=_state.meeting_attendees,
-                detail_level=_state.meeting_detail_level,
-                progress=self._pipeline_progress)
+                detail_level=_state.meeting_detail_level, meeting_type=_state.meeting_type,
+                progress=self._pipeline_progress, **({"teams_cues": cues} if cues else {}))
             _state.set(phase="done",
                        result={"minutes": str(minutes),
                                "transcript": str(session / pipeline_mod.TRANSCRIPT_MD),
@@ -509,7 +535,8 @@ class Api:
         self.stop_mic_test()
         _state.set(phase="idle", stage="", detail="", error=None, result=None,
                    session_dir=None, started_at=None, meeting_title="",
-                   meeting_attendees=[], meeting_detail_level=DEFAULT_DETAIL_LEVEL)
+                   meeting_attendees=[], meeting_detail_level=DEFAULT_DETAIL_LEVEL,
+                   meeting_type=DEFAULT_MEETING_TYPE)
         return {"ok": True}
 
     # ---------- 文件 / 目录 ----------
@@ -577,6 +604,9 @@ class Api:
 
     def _session_from_minutes(self, path: str) -> Path:
         """由纪要路径解析一场会议，并限制为输出根目录的直接子目录。"""
+        raw = Path(path).expanduser()
+        if raw.is_symlink() or raw.parent.is_symlink() or raw.parent.resolve().name != raw.parent.name:
+            raise ValueError("不能通过链接管理会议")
         minutes = self._safe_minutes_path(path)
         root = _state.cfg.resolved_output_dir().resolve()
         session = minutes.parent.resolve()
@@ -595,7 +625,7 @@ class Api:
         for name in pipeline_mod.SESSION_AUDIO_FILES:
             path = session / name
             try:
-                if path.is_file():
+                if path.is_file() and not path.is_symlink():
                     files.append({"name": name, "bytes": path.stat().st_size})
             except OSError:
                 continue
@@ -625,7 +655,7 @@ class Api:
         for candidate in root.iterdir():
             try:
                 session = candidate.resolve()
-                if not candidate.is_dir() or session.parent != root:
+                if candidate.is_symlink() or not candidate.is_dir() or session.parent != root or session != candidate:
                     continue
                 if any((session / name).is_file()
                        for name in pipeline_mod.SESSION_AUDIO_FILES):
@@ -633,6 +663,67 @@ class Api:
             except OSError:
                 continue
         return sessions
+
+    def list_cleanup_sessions(self) -> dict:
+        """Preview managed meetings, including interrupted audio-only sessions."""
+        try:
+            root = _state.cfg.resolved_output_dir().resolve()
+            rows = []
+            for folder in root.iterdir() if root.is_dir() else ():
+                if folder.is_symlink() or not folder.is_dir() or folder.resolve() != folder:
+                    continue
+                minutes = folder / pipeline_mod.MINUTES_MD
+                if minutes.is_symlink():
+                    continue
+                inventory = self._audio_inventory(folder)
+                complete = minutes.is_file()
+                if not complete and not inventory["all"]["count"]:
+                    continue
+                meta = pipeline_mod.load_session_metadata(folder)
+                preview = ""
+                if complete:
+                    try:
+                        with minutes.open(encoding="utf-8", errors="replace") as f:
+                            preview = f.read(2200)
+                    except OSError:
+                        preview = "无法读取预览"
+                rows.append({**inventory, "minutes": str(minutes) if complete else "",
+                             "title": meta["title"] or folder.name, "preview": preview,
+                             "date": meta["started_at"] or folder.name})
+            return {"ok": True, "busy": _state.busy(),
+                    "sessions": sorted(rows, key=lambda row: row["date"], reverse=True)}
+        except Exception as exc:
+            return {"ok": False, "error": f"读取会议列表失败：{exc}"}
+
+    def cleanup_selected(self, scope: str, paths: list) -> dict:
+        """Execute only the explicit selection. Report partial failures by folder."""
+        if scope not in ("session_raw", "session_all", "meeting") or not isinstance(paths, list) or not paths:
+            return {"ok": False, "error": "请选择清理方式和会议"}
+        if not all(isinstance(v, str) and v for v in paths):
+            return {"ok": False, "error": "会议路径无效"}
+        root = _state.cfg.resolved_output_dir().resolve()
+        completed, errors = [], []
+        freed = 0
+        for value in dict.fromkeys(paths):
+            folder = Path(value)
+            try:
+                if _state.busy():
+                    raise ValueError("录音或处理期间不能清理")
+                if (folder.parent != root or folder.is_symlink() or folder.resolve() != folder
+                        or not folder.is_dir() or folder.name in (".", "..")):
+                    raise ValueError("只能清理输出目录中的会议")
+                if scope == "meeting":
+                    result = self.delete_session(str(folder / pipeline_mod.MINUTES_MD))
+                else:
+                    result = self._remove_audio([folder], scope)
+                    freed += result.get("freed_bytes", 0)
+                if not result["ok"]:
+                    raise ValueError(result["error"])
+                completed.append(value)
+            except Exception as exc:
+                errors.append(f"{folder.name} · {exc}")
+        return {"ok": not errors, "completed": completed, "freed_bytes": freed,
+                "errors": errors, "error": "；".join(errors[:3])}
 
     def get_audio_cleanup_info(self, path: str = "") -> dict:
         """返回当前会议与全部会议的可清理音频数量、体积和保护状态。"""
@@ -664,31 +755,27 @@ class Api:
             if scope not in {"session_raw", "session_all", "all_sessions"}:
                 raise RuntimeError("未知的音频清理范围")
 
-            targets: list[tuple[Path, Path]] = []
-            if scope in {"session_raw", "session_all"}:
-                session = self._session_from_minutes(path)
-                if scope == "session_raw":
-                    mixed = session / pipeline_mod.AUDIO_WAV
-                    if not mixed.is_file():
-                        raise RuntimeError("混合音频 audio.wav 不存在，不能删除原始双轨")
-                    names = pipeline_mod.RAW_AUDIO_FILES
-                else:
-                    names = pipeline_mod.SESSION_AUDIO_FILES
-                targets.extend((session, session / name) for name in names)
-            else:
-                for session in self._audio_sessions():
-                    targets.extend(
-                        (session, session / name)
-                        for name in pipeline_mod.SESSION_AUDIO_FILES
-                    )
+            folders = self._audio_sessions() if scope == "all_sessions" else [self._session_from_minutes(path)]
+            return self._remove_audio(folders, scope)
+        except Exception as exc:
+            return {"ok": False, "error": f"音频清理失败：{exc}"}
 
+    def _remove_audio(self, folders, scope):
+        try:
+            names = pipeline_mod.RAW_AUDIO_FILES if scope == "session_raw" else pipeline_mod.SESSION_AUDIO_FILES
+            if scope == "session_raw":
+                for folder in folders:
+                    mixed = folder / pipeline_mod.AUDIO_WAV
+                    if not mixed.is_file() or mixed.is_symlink():
+                        raise RuntimeError("混合音频 audio.wav 不存在，不能删除原始双轨")
+            targets = [(folder, folder / name) for folder in folders for name in names]
             deleted_files = 0
             freed_bytes = 0
             affected_sessions: set[Path] = set()
             failures = []
             for session, audio_path in targets:
                 try:
-                    if not audio_path.is_file():
+                    if not audio_path.is_file() or audio_path.is_symlink():
                         continue
                     size = audio_path.stat().st_size
                     audio_path.unlink()
@@ -745,10 +832,12 @@ class Api:
                 "transcript": str(transcript) if transcript.exists() else "",
                 "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M"),
                 "detail_level": detail["value"],
+                "meeting_type": metadata["meeting_type"],
                 "detail_label": detail["label"],
                 "minutes_model": metadata["minutes_model"],
                 "attendees": metadata["attendees"],
                 "history_count": history_count,
+                "teams": (p.parent / teams.CALIBRATED).is_file(),
             }
         except Exception as exc:
             return {"ok": False, "error": f"{exc}"}
@@ -759,7 +848,7 @@ class Api:
     ) -> tuple[list[dict], dict[str, str], list[str]]:
         """读取一场会议可映射的说话人、样例发言和已保存映射。"""
         session = minutes.parent
-        transcript_json = session / pipeline_mod.TRANSCRIPT_JSON
+        transcript_json = pipeline_mod.transcript_path(session)
         transcript_md = session / pipeline_mod.TRANSCRIPT_MD
         sentences: list[dict] = []
         if transcript_json.exists():
@@ -839,7 +928,7 @@ class Api:
                 *metadata["attendees"],
                 *stored_candidates,
                 *attendee_candidates,
-                *_state.cfg.attendees,
+                *([] if (minutes.parent / teams.CALIBRATED).exists() else _state.cfg.attendees),
                 *mapping.values(),
             ]:
                 clean = " ".join(str(name).split())
@@ -876,7 +965,7 @@ class Api:
                 if number not in valid_numbers:
                     raise RuntimeError(f"转写稿中不存在说话人{number}")
                 name = " ".join(str(value).split())
-                if len(name) > 40:
+                if len(name) > 100:
                     raise RuntimeError(f"说话人{number}的姓名过长")
                 if name:
                     cleaned[str(number)] = name
@@ -897,7 +986,7 @@ class Api:
             )
             pipeline_mod.save_session_metadata(minutes.parent, attendees=candidates)
 
-            transcript_json = minutes.parent / pipeline_mod.TRANSCRIPT_JSON
+            transcript_json = pipeline_mod.transcript_path(minutes.parent)
             transcript_md = minutes.parent / pipeline_mod.TRANSCRIPT_MD
             if transcript_json.exists():
                 payload = json.loads(transcript_json.read_text(encoding="utf-8"))
@@ -920,7 +1009,8 @@ class Api:
             return {"ok": False, "error": f"保存说话人匹配失败：{exc}"}
 
     def regenerate_minutes(self, path: str,
-                           detail_level: str = DEFAULT_DETAIL_LEVEL) -> dict:
+                           detail_level: str = DEFAULT_DETAIL_LEVEL, teams_path: str = "",
+                           meeting_type: Optional[str] = None) -> dict:
         """基于已保存转写异步重新生成纪要，不重复上传和转写。"""
         try:
             if _state.busy():
@@ -934,8 +1024,12 @@ class Api:
             if not _state.cfg.effective_api_key():
                 raise RuntimeError("未配置百炼 API Key，请先在“设置”中填写")
 
+            cues = teams.parse(Path(teams_path)) if teams_path else None
             level = normalize_detail_level(detail_level)
             info = detail_level_info(level)
+            if meeting_type is None:
+                meeting_type = pipeline_mod.load_session_metadata(minutes.parent)["meeting_type"]
+            meeting_type = normalize_meeting_type(meeting_type)
             _state.set(
                 phase="processing",
                 stage="minutes",
@@ -943,15 +1037,16 @@ class Api:
                 error=None,
                 result=None,
                 session_dir=minutes.parent,
-                meeting_detail_level=level,
+                meeting_detail_level=level, meeting_type=meeting_type,
             )
-            _state.log(f"纪要重生成｜目标详细程度：{info['label']}（不重复上传和转写）")
-            _spawn(self._regenerate_minutes_worker, minutes, level)
+            _state.log(f"纪要重生成｜模板：{MEETING_TYPES[meeting_type]} · {info['label']}（不重复上传和转写）")
+            _spawn(self._regenerate_minutes_worker, minutes, level, cues, meeting_type)
             return {"ok": True, "detail_level": level, "detail_label": info["label"]}
         except Exception as exc:
             return {"ok": False, "error": f"无法重新生成纪要：{exc}"}
 
-    def _regenerate_minutes_worker(self, minutes: Path, detail_level: str) -> None:
+    def _regenerate_minutes_worker(self, minutes: Path, detail_level: str, cues=None,
+                                   meeting_type: str = DEFAULT_MEETING_TYPE) -> None:
         try:
             cfg = _state.cfg
             metadata = pipeline_mod.load_session_metadata(minutes.parent)
@@ -967,18 +1062,31 @@ class Api:
             except (TypeError, ValueError):
                 started_at = datetime.fromtimestamp(minutes.stat().st_mtime)
 
+            draft = minutes.read_text(encoding="utf-8")
+            files = {}
+            options = {}
+            if cues:
+                attendees, files = pipeline_mod.calibrate_transcript(
+                    minutes.parent, cues, cfg, self._pipeline_progress)
+                options.update(teams_calibrated=True, previous_draft=draft)
+            elif (minutes.parent / teams.CALIBRATED).is_file():
+                options["teams_calibrated"] = True
+            minutes_model = llm_mod.resolve_minutes_model(cfg.llm_model, detail_level)
             generated = llm_mod.generate_minutes(
-                transcript.read_text(encoding="utf-8"),
+                files.get(pipeline_mod.TRANSCRIPT_MD) or transcript.read_text(encoding="utf-8"),
+                **options,
                 api_key=cfg.effective_api_key(),
-                model=cfg.llm_model,
+                model=minutes_model,
                 attendees=attendees,
                 meeting_title=metadata["title"],
                 started_at=started_at,
-                detail_level=detail_level,
+                detail_level=detail_level, meeting_type=meeting_type,
                 base_url=cfg.llm_base_url(),
                 progress=self._pipeline_progress,
             )
 
+            if minutes.read_text(encoding="utf-8") != draft:
+                raise ValueError("生成期间纪要已有编辑，保留最新修改，请重新生成")
             history_dir = minutes.parent / pipeline_mod.MINUTES_HISTORY_DIR
             history_dir.mkdir(exist_ok=True)
             old_info = detail_level_info(metadata["detail_level"])
@@ -990,21 +1098,11 @@ class Api:
                 index += 1
             shutil.copy2(minutes, backup)
 
-            temporary = minutes.parent / ".会议纪要.md.tmp"
-            temporary.write_text(generated, encoding="utf-8")
-            temporary.replace(minutes)
-            (minutes.parent / "proofreading.json").write_text(
-                json.dumps(getattr(generated, "review", {"status": "unavailable", "uncertain": []}), ensure_ascii=False), encoding="utf-8")
-            model = llm_mod.resolve_minutes_model(cfg.llm_model, detail_level)
-            pipeline_mod.save_session_metadata(
-                minutes.parent,
-                attendees=attendees,
-                detail_level=detail_level,
-                minutes_model=model,
-            )
-            (minutes.parent / "done.flag").write_text("ok", encoding="utf-8")
+            pipeline_mod.store_minutes(
+                minutes.parent, generated, files, attendees=attendees, detail_level=detail_level,
+                meeting_type=meeting_type, minutes_model=minutes_model)
             _state.set(
-                phase="done",
+                phase="done", meeting_attendees=attendees,
                 stage="minutes",
                 detail=f"{detail_level_info(detail_level)['label']}纪要已生成",
                 result={
@@ -1042,7 +1140,7 @@ class Api:
         try:
             minutes = self._safe_minutes_path(path)
             session = minutes.parent
-            transcript = session / pipeline_mod.TRANSCRIPT_JSON
+            transcript = pipeline_mod.transcript_path(session)
             if transcript.is_symlink():
                 raise ValueError("不支持符号链接转写文件")
             sentences = []
@@ -1066,7 +1164,7 @@ class Api:
             audio_url = register(audio) if audio.is_file() and not audio.is_symlink() else ""
             fallback = session / pipeline_mod.TRANSCRIPT_MD
             content = fallback.read_text(encoding="utf-8") if not segments and fallback.is_file() and not fallback.is_symlink() else ""
-            return {"ok": True, "segments": segments, "speaker_previews": _speaker_preview_indices(segments),
+            return {"ok": True, "teams": transcript.name == teams.CALIBRATED, "segments": segments, "speaker_previews": _speaker_preview_indices(segments),
                     "audio_url": audio_url, "content": content,
                     "audio_message": "" if audio_url else "录音已清理或不存在，仍可查看转写文字"}
         except Exception as exc:
@@ -1087,6 +1185,8 @@ class Api:
                      title: str = None) -> dict:
         try:
             p = self._safe_minutes_path(path)
+            if not p.is_file() or p.name != pipeline_mod.MINUTES_MD:
+                raise ValueError("会议记录不存在或已被移除")
             if title is not None:
                 title = str(title).strip()
                 if not title or len(title) > 120 or "\n" in title or "\r" in title:
@@ -1156,10 +1256,10 @@ class Api:
                 return {"ok": False, "error": "录音或处理进行中，暂时不能删除会议"}
             session = self._session_from_minutes(path)
 
+            active_session = Path(_state.session_dir).resolve() if _state.session_dir else None
             shutil.rmtree(session)
             with _state.lock:
-                active_session = _state.session_dir.resolve() if _state.session_dir else None
-                if active_session == session:
+                if active_session == session or (_state.result or {}).get("minutes") == str(path):
                     _state.phase = "idle"
                     _state.stage = ""
                     _state.detail = ""
@@ -1170,6 +1270,7 @@ class Api:
                     _state.meeting_title = ""
                     _state.meeting_attendees = []
                     _state.meeting_detail_level = DEFAULT_DETAIL_LEVEL
+                    _state.meeting_type = DEFAULT_MEETING_TYPE
             _state.log(f"已永久删除会议文件夹：{session.name}")
             return {"ok": True, "deleted": str(session)}
         except Exception as exc:
@@ -1179,12 +1280,12 @@ class Api:
         """输出目录里最近有纪要的会议，供首页展示。"""
         out = []
         try:
-            root = _state.cfg.resolved_output_dir()
+            root = _state.cfg.resolved_output_dir().resolve()
             for d in root.iterdir():
-                if not d.is_dir():
+                if d.is_symlink() or not d.is_dir():
                     continue
                 m = d / pipeline_mod.MINUTES_MD
-                if not m.exists():
+                if m.is_symlink() or not m.is_file():
                     continue
                 st = m.stat()
                 transcript = d / pipeline_mod.TRANSCRIPT_MD
@@ -1216,6 +1317,7 @@ class Api:
                             "minutes": str(m),
                             "transcript": str(transcript) if transcript.exists() else "",
                             "detail_level": detail["value"],
+                            "meeting_type": metadata["meeting_type"],
                             "detail_label": detail["label"],
                             "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%m-%d %H:%M"),
                             "mtime_ts": st.st_mtime,

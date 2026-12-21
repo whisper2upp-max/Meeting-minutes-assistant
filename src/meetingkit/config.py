@@ -16,6 +16,9 @@ import tomli_w
 
 ENV_API_KEY = "DASHSCOPE_API_KEY"
 ENV_HOME = "MEETINGKIT_HOME"
+TRANSCRIBE_MODEL = "qwen-audio-3.1-asr-flash-filetrans"
+DEFAULT_LLM_MODEL = "qwen3.8-flash"
+PLUS_MODEL = "qwen3.7-plus"
 
 _DEFAULT_OUTPUT_DIR_NAME = "会议纪要"
 # 官方公共端点；公司若提供专属网关（如 ws-xxx.cn-beijing.maas.aliyuncs.com）则覆盖
@@ -46,15 +49,18 @@ class Config:
     api_key: str = ""
     # API 网关主机（带 https://，不带路径）；空 = 官方 dashscope.aliyuncs.com
     api_host: str = ""
-    transcribe_model: str = "fun-asr"
-    llm_model: str = "qwen-flash"
+    llm_model: str = DEFAULT_LLM_MODEL
     sample_rate: int = 16000
     system_source: str = ""      # 设备名；空 = 自动（Win 默认输出 loopback / Mac 取 BlackHole）
     microphone: str = ""         # 设备名；空 = 系统默认麦克风
     diarization: bool = True
-    disfluency_removal: bool = True
     attendees: List[str] = field(default_factory=list)
     output_dir: str = ""
+    glossary_hotwords: bool = True
+
+    @property
+    def transcribe_model(self) -> str:
+        return TRANSCRIBE_MODEL
 
     def resolved_output_dir(self) -> Path:
         if self.output_dir:
@@ -100,8 +106,12 @@ def load_config() -> Config:
                 continue
             for k, v in values.items():
                 attr = _KEY_ALIASES.get((section, k), k)
-                if hasattr(cfg, attr):
+                if attr in Config.__dataclass_fields__:
                     setattr(cfg, attr, v)
+        # Previous versions persisted the old default even when untouched.
+        # After an explicit save, keep any choice including the legacy preset.
+        if cfg.llm_model == "qwen-flash" and "routing_version" not in data.get("models", {}):
+            cfg.llm_model = DEFAULT_LLM_MODEL
     if not cfg.api_key:
         cfg.api_key = os.environ.get(ENV_API_KEY, "")
     return cfg
@@ -112,12 +122,12 @@ def save_config(cfg: Config) -> Path:
     data = {
         "api": {"key": cfg.api_key, "host": cfg.api_host},
         "models": {"transcribe_model": cfg.transcribe_model,
-                   "llm_model": cfg.llm_model},
+                   "llm_model": cfg.llm_model, "routing_version": 2},
         "recording": {"sample_rate": cfg.sample_rate,
                       "system_source": cfg.system_source,
                       "microphone": cfg.microphone},
         "transcription": {"diarization": cfg.diarization,
-                          "disfluency_removal": cfg.disfluency_removal},
+                          "glossary_hotwords": cfg.glossary_hotwords},
         "minutes": {"attendees": cfg.attendees},
         "output": {"dir": str(cfg.resolved_output_dir())},
     }

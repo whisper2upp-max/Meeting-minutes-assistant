@@ -15,6 +15,10 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from functools import partial
+from tempfile import TemporaryDirectory
+
+from . import teams
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
@@ -23,7 +27,8 @@ from .audio.base import read_wav_mono, resample, rms_normalize, write_wav_mono, 
 from .cloud import transcribe as transcribe_mod
 from .cloud import llm as llm_mod
 from .config import Config
-from .prompt import DEFAULT_DETAIL_LEVEL, normalize_detail_level
+from .prompt import (DEFAULT_DETAIL_LEVEL, DEFAULT_MEETING_TYPE, normalize_detail_level,
+                     normalize_meeting_type)
 
 Progress = Callable[[str, str], None]
 
@@ -45,7 +50,7 @@ def clean_attendees(values) -> list[str]:
     cleaned: list[str] = []
     seen: set[str] = set()
     for value in values or []:
-        name = " ".join(str(value).split())[:40]
+        name = " ".join(str(value).split())[:100]
         key = name.casefold()
         if name and key not in seen:
             cleaned.append(name)
@@ -71,6 +76,7 @@ def load_session_metadata(session_dir: Path) -> dict:
         "started_at": str(payload.get("started_at", "") or "").strip(),
         "attendees": clean_attendees(payload.get("attendees", [])),
         "detail_level": normalize_detail_level(payload.get("detail_level", "")),
+        "meeting_type": normalize_meeting_type(payload.get("meeting_type", "")),
         "minutes_model": str(payload.get("minutes_model", "") or "").strip(),
     }
 
@@ -86,6 +92,7 @@ def save_session_metadata(session_dir: Path, **changes) -> Path:
     payload["started_at"] = str(payload.get("started_at", "") or "").strip()
     payload["attendees"] = clean_attendees(payload.get("attendees", []))
     payload["detail_level"] = normalize_detail_level(payload.get("detail_level", ""))
+    payload["meeting_type"] = normalize_meeting_type(payload.get("meeting_type", ""))
     payload["minutes_model"] = str(payload.get("minutes_model", "") or "").strip()
     payload["updated_at"] = datetime.now().isoformat(timespec="seconds")
     path = session_dir / SESSION_META_JSON
@@ -131,6 +138,66 @@ def prepare_audio(input_path: Path, session_dir: Path, progress: Optional[Progre
     return out
 
 
+def transcript_path(session):
+    calibrated = session / teams.CALIBRATED
+    return calibrated if calibrated.is_file() else session / TRANSCRIPT_JSON
+
+
+def calibrate_transcript(session, cues, cfg, progress):
+    raw = session / TRANSCRIPT_JSON
+    if raw.is_symlink() or not raw.is_file():
+        raise ValueError("缺少录音转写时间戳，无法校准 Teams 脚本")
+    sentences = json.loads(raw.read_text(encoding="utf-8"))["sentences"]
+    names = teams.attendees(cues)
+    # Matching and correction always use the high-detail route, even for brief minutes.
+    model = llm_mod.resolve_minutes_model(cfg.llm_model, "detailed")
+    if progress:
+        progress("minutes", f"使用 {model} 匹配并校准 Teams 脚本")
+    options = dict(api_key=cfg.effective_api_key(), model=model, base_url=cfg.llm_base_url())
+    turns = teams.calibrate(sentences, cues, partial(llm_mod.match_turns, **options),
+                            partial(llm_mod.correct_turns, **options), progress)
+    mapping = {str(i+1): name for i, name in enumerate(names)}
+    payload = {"version": 1, "speakers": mapping, "candidates": names}
+    return names, {
+        teams.FILE: json.dumps(cues, ensure_ascii=False),
+        teams.CALIBRATED: json.dumps({"sentences": turns}, ensure_ascii=False),
+        SPEAKER_MAP_JSON: json.dumps(payload, ensure_ascii=False),
+        TRANSCRIPT_MD: transcribe_mod.format_transcript_md(turns, dict(enumerate(names))),
+    }
+
+
+def store_minutes(session, generated, files, **metadata):
+    """Stage related files on the same volume and roll back a failed swap."""
+    if not generated.strip():
+        raise ValueError("生成的纪要为空")
+    review = getattr(generated, "review", {"status": "unavailable", "uncertain": []})
+    files = {**files, "proofreading.json": json.dumps(review, ensure_ascii=False),
+             MINUTES_MD: generated, "done.flag": "ok"}
+    with TemporaryDirectory(dir=session) as tmp:
+        stage = Path(tmp)
+        for name, data in files.items():
+            (stage / name).write_text(data, encoding="utf-8")
+        save_session_metadata(stage, **{**load_session_metadata(session), **metadata})
+        replaced = []
+        try:
+            for name in [*files, SESSION_META_JSON]:
+                target = session / name
+                if target.is_symlink():
+                    raise ValueError("不支持符号链接会议文件")
+                old = stage / (name + ".old")
+                if target.exists():
+                    shutil.copy2(target, old)
+                (stage / name).replace(target)
+                replaced.append((target, old))
+        except Exception:
+            for target, old in reversed(replaced):
+                if old.exists():
+                    old.replace(target)
+                else:
+                    target.unlink(missing_ok=True)
+            raise
+
+
 def run_pipeline(
     input_path: Path,
     cfg: Config,
@@ -143,6 +210,8 @@ def run_pipeline(
     minutes_fn=llm_mod.generate_minutes,
     attendees: Optional[list] = None,
     detail_level: str = DEFAULT_DETAIL_LEVEL,
+    teams_cues=None,
+    meeting_type: str = DEFAULT_MEETING_TYPE,
 ) -> Path:
     """完整处理一个音频文件，返回纪要文件路径。已完成的步骤自动跳过。
 
@@ -154,8 +223,10 @@ def run_pipeline(
 
     session_dir = session_dir or new_session_dir(cfg.resolved_output_dir(), title)
     started_at = started_at or datetime.now()
-    meeting_attendees = clean_attendees(attendees if attendees is not None else cfg.attendees)
+    meeting_attendees = teams.attendees(teams_cues) if teams_cues else clean_attendees(
+        attendees if attendees is not None else cfg.attendees)
     detail_level = normalize_detail_level(detail_level)
+    meeting_type = normalize_meeting_type(meeting_type)
     minutes_model = llm_mod.resolve_minutes_model(cfg.llm_model, detail_level)
     save_session_metadata(
         session_dir,
@@ -164,6 +235,7 @@ def run_pipeline(
         attendees=meeting_attendees,
         detail_level=detail_level,
         minutes_model=minutes_model,
+        meeting_type=meeting_type,
     )
 
     audio_path = prepare_audio(input_path, session_dir, progress)
@@ -176,7 +248,7 @@ def run_pipeline(
             api_key=api_key,
             model=cfg.transcribe_model,
             diarization=cfg.diarization,
-            disfluency_removal=cfg.disfluency_removal,
+            glossary_hotwords=cfg.glossary_hotwords,
             base_url=cfg.dashscope_base_url(),
             progress=progress,
         )
@@ -192,26 +264,29 @@ def run_pipeline(
 
     minutes_path = session_dir / MINUTES_MD
     if not minutes_path.exists():
-        transcript_md = tmd.read_text(encoding="utf-8")
+        files = {}
+        if teams_cues:
+            meeting_attendees, files = calibrate_transcript(session_dir, teams_cues, cfg, progress)
+        transcript_md = files.get(TRANSCRIPT_MD) or tmd.read_text(encoding="utf-8")
         minutes = minutes_fn(
             transcript_md,
             api_key=api_key,
-            model=cfg.llm_model,
+            model=minutes_model,
             attendees=meeting_attendees,
             meeting_title=title,
             started_at=started_at,
             detail_level=detail_level,
             base_url=cfg.llm_base_url(),
             progress=progress,
+            **({"meeting_type": meeting_type} if meeting_type != DEFAULT_MEETING_TYPE else {}),
+            **({"teams_calibrated": True} if teams_cues else {}),
         )
-        minutes_path.write_text(minutes, encoding="utf-8")
-        (session_dir / "proofreading.json").write_text(
-            json.dumps(getattr(minutes, "review", {"status": "unavailable", "uncertain": []}), ensure_ascii=False), encoding="utf-8")
+        store_minutes(session_dir, minutes, files, attendees=meeting_attendees)
     elif progress:
         progress("minutes", "发现已有纪要，跳过生成。")
 
     clean_candidates = clean_attendees(meeting_attendees)
-    if clean_candidates:
+    if clean_candidates and not teams_cues:
         mapping_path = session_dir / SPEAKER_MAP_JSON
         mapping_payload = {"version": 1, "speakers": {}}
         if mapping_path.exists():

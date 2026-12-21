@@ -46,7 +46,6 @@ def main() -> int:
     ap.add_argument("--file", help="真实语音文件（wav/mp3/m4a 等）")
     ap.add_argument("--key", help="百炼 API Key（缺省读 DASHSCOPE_API_KEY 或配置文件）")
     ap.add_argument("--host", default="", help="API 网关主机（公司专属网关，如 https://ws-xxx.cn-beijing.maas.aliyuncs.com）")
-    ap.add_argument("--model", default="fun-asr")
     args = ap.parse_args()
 
     from meetingkit.config import load_config
@@ -70,8 +69,9 @@ def main() -> int:
         print(f"（未提供 --file，使用合成音频 {audio} 验证接口连通性）")
 
     try:
-        result = transcribe_file(audio, api_key=api_key, model=args.model,
-                                 diarization=True, base_url=cfg.dashscope_base_url(),
+        result = transcribe_file(audio, api_key=api_key, model=cfg.transcribe_model,
+                                 diarization=True, glossary_hotwords=cfg.glossary_hotwords,
+                                 base_url=cfg.dashscope_base_url(),
                                  progress=progress)
     except TranscribeError as exc:
         print(f"转写失败：{exc}")
@@ -84,13 +84,13 @@ def main() -> int:
     print("\n===== 转写稿（前 600 字）=====")
     print(md[:600])
 
-    print("\n===== 调用 qwen-flash 生成纪要（样例转写稿）=====")
+    print(f"\n===== 调用 {cfg.llm_model} 生成纪要（样例转写稿）=====")
     sample = ("`[00:00:03]` **说话人1**：大家好，今天主要同步一下新版上线的进度。\n"
               "`[00:00:12]` **说话人2**：服务端本周五可以提测，但压测环境还没好。\n"
               "`[00:00:30]` **说话人1**：那提测时间定下周一吧，小李负责跟进压测环境，周五前给我结果。\n"
               "`[00:01:02]` **说话人2**：好的。另外客户端有个登录闪退的遗留 bug，需要这次一起修掉。\n"
               "`[00:01:20]` **说话人1**：可以，安排小王这周修完。散会前确认下，会议纪要我来发。")
-    minutes = generate_minutes(sample, api_key=api_key,
+    minutes = generate_minutes(sample, api_key=api_key, model=cfg.llm_model,
                                attendees=["张三", "李四", "小王"],
                                base_url=cfg.llm_base_url(), progress=progress)
     print(minutes)

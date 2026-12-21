@@ -16,12 +16,12 @@ const state = {
   logCount: 0,
   handledResult: null,
   pendingDeleteSession: null,
-  audioCleanupInfo: null,
-  audioCleanupScope: "",
-  audioCleanupPath: "",
+  teamsFile: null,
+  teamsTask: null,
   speakerMapping: {},
   attendees: { record: [], import: [], settings: [] },
   attendeeSuggestions: [],
+  activeMeetingType: "general",
   activeDetailLevel: "brief",
   targetDetailLevel: "brief",
   minutesModel: "",
@@ -171,6 +171,47 @@ function commitAttendeeInput(scope) {
 
 function attendeeText(scope) {
   return (state.attendees[scope] || []).join("\n");
+}
+
+const meetingTypes = {
+  general: ["通用", "按议题整理主要观点、结论和待办事项"],
+  training: ["拉通与培训", "写清谁要做什么、怎么做、什么时候完成"],
+  report: ["汇报会", "按主题整理汇报内容、各方观点和问答，汇总 Follow-up"],
+  discussion: ["讨论会", "梳理遇到的困难、各方建议、分歧和解决办法"],
+};
+
+function selectedType(scope) {
+  return $(scope).querySelector("input:checked")?.value || "general";
+}
+
+function setType(scope, type) {
+  const box = $(scope);
+  const key = Object.hasOwn(meetingTypes, type) ? type : "general";
+  box.querySelector('input[value="' + key + '"]').checked = true;
+  box.querySelector(".type-hint").textContent = meetingTypes[key][1];
+}
+
+function initTypePicker(scope) {
+  const box = $(scope);
+  for (const [key, [label, hint]] of Object.entries(meetingTypes)) {
+    const option = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = scope;
+    radio.value = key;
+    radio.addEventListener("change", () => {
+      setType(scope, key);
+      if (scope === "typeEditor") renderMinutesGeneration(state.status || {});
+    });
+    option.title = hint;
+    option.append(radio, document.createTextNode(label));
+    box.querySelector(".type-options").append(option);
+  }
+  setType(scope, "general");
+}
+
+function formatChoice(type, detail) {
+  return meetingTypes[type][0] + " · " + detailLabels[detail];
 }
 
 function selectedDetail(groupId) {
@@ -327,12 +368,18 @@ function renderMinutesGeneration(status = state.status || {}) {
   const currentTask = statusTargetsActiveSession(status);
   const regenerating = enabled && currentTask && status.phase === "processing" && status.stage === "minutes";
   qa("[data-editor-detail]").forEach((button) => { button.disabled = !enabled || regenerating; });
+  $("typeEditor").querySelectorAll("input").forEach(radio => { radio.disabled = !enabled || regenerating; });
+  const teamButton = $("editTeams");
+  if (teamButton.closest(".editor-workspace")) teamButton.closest(".editor-workspace").inert = regenerating && Boolean(state.teamsTask);
+  teamButton.disabled = !enabled || ["recording", "processing"].includes(status.phase);
+  teamButton.textContent = regenerating && state.teamsTask ? "校准中…" : enabled && state.hasTeams ? "更新 Teams 脚本" : "导入 Teams 脚本";
+  teamButton.title = regenerating ? status.detail : "用 Teams 的 DOCX 或 TXT 脚本对照录音转写，校准姓名和原文";
   const button = $("btnRegenerateMinutes");
   button.disabled = !enabled || regenerating;
   button.classList.toggle("processing", regenerating);
   if (!enabled) {
     button.textContent = "按此档重新生成";
-    $("minutesDetailMeta").textContent = "选择档位后可直接重新生成，不重复转写";
+    $("minutesDetailMeta").textContent = "选择类型和详细程度，无需重新转写";
     return;
   }
   if (regenerating) {
@@ -346,14 +393,12 @@ function renderMinutesGeneration(status = state.status || {}) {
     return;
   }
 
-  const current = detailLabels[state.activeDetailLevel] || detailLabels.brief;
-  const target = detailLabels[state.targetDetailLevel] || detailLabels.brief;
-  const model = state.minutesModel ? ` · ${state.minutesModel}` : "";
-  const history = state.minutesHistoryCount ? ` · 已备份 ${state.minutesHistoryCount} 版` : "";
-  $("minutesDetailMeta").textContent = state.targetDetailLevel === state.activeDetailLevel
-    ? `当前为${current}${model}${history}`
-    : `当前为${current}${model}${history}；将改为${target}`;
-  button.textContent = state.targetDetailLevel === state.activeDetailLevel ? "重新生成当前档" : `改为${target}并重新生成`;
+  const current = formatChoice(state.activeMeetingType, state.activeDetailLevel);
+  const target = formatChoice(selectedType("typeEditor"), state.targetDetailLevel);
+  const model = state.minutesModel ? " · " + state.minutesModel : "";
+  const history = state.minutesHistoryCount ? " · 已备份 " + state.minutesHistoryCount + " 版" : "";
+  $("minutesDetailMeta").textContent = "当前为" + current + model + history;
+  button.textContent = current === target ? "重新生成" : "按所选模板生成";
 }
 
 function renderHeaderStatus(status) {
@@ -393,7 +438,7 @@ function renderRecorder(status) {
   $("micCaptureLabel").textContent = micCaptureEnabled ? "暂停外录" : "恢复外录";
   $("micCaptureState").textContent = micCaptureEnabled ? "麦克风正在录入" : "麦克风不会写入";
   $("titleInput").disabled = busy;
-  qa('[data-attendee-editor="record"] input, [data-attendee-editor="record"] button, [data-attendee-editor="import"] input, [data-attendee-editor="import"] button, #attendeesRecSuggestions button, #attendeesImpSuggestions button, #detailRec input, #detailImp input')
+  qa('[data-attendee-editor="record"] input, [data-attendee-editor="record"] button, [data-attendee-editor="import"] input, [data-attendee-editor="import"] button, #attendeesRecSuggestions button, #attendeesImpSuggestions button, #detailRec input, #detailImp input, #typeRec input, #typeImp input')
     .forEach((control) => { control.disabled = busy; });
   ["micSelect", "btnRefresh"].forEach((id) => { $(id).disabled = busy || micTesting; });
   $("micTestRow").classList.toggle("hidden", !status.is_windows);
@@ -416,6 +461,7 @@ function renderRecorder(status) {
   $("systemSelect").disabled = busy || Boolean(status.is_windows);
   $("btnStartImport").disabled = busy || !state.importPath;
   $("btnPickFile").disabled = busy;
+  $("pickTeams").disabled = $("removeTeams").disabled = busy;
 
   if (!status.is_windows) {
     const missingSource = !(status.devices?.system_sources || []).length;
@@ -458,11 +504,16 @@ async function pollStatus() {
     renderMinutesGeneration(status);
     appendLogs(status.logs);
 
+    if (state.teamsTask && status.phase === "error") {
+      toast("Teams 校准未完成，原纪要已保留。" + status.error);
+      state.teamsTask = null;
+    }
     const resultPath = status.result?.minutes;
     if (status.phase === "done" && resultPath && state.handledResult !== resultPath) {
       state.handledResult = resultPath;
       await loadSessions();
-      await openMinutes(resultPath);
+      if (!state.teamsTask || (state.activeMinutes === resultPath && !state.dirty)) await openMinutes(resultPath);
+      state.teamsTask = null;
     }
     if (status.phase !== "done" && resultPath !== state.handledResult) state.handledResult = null;
   } catch (error) {
@@ -554,6 +605,7 @@ async function startRecording() {
     $("micSelect").value || "",
     attendeeText("record"),
     selectedDetail("detailRec"),
+    selectedType("typeRec"),
   );
   if (result.need_setup) {
     openOverlay("setupOverlay");
@@ -590,10 +642,42 @@ async function toggleMicCapture() {
   }
 }
 
+function setTeamsFile(file) {
+  state.teamsFile = file;
+  $("teamsFileName").textContent = file ? basename(file.path) : "Teams 会议脚本 · 可选";
+  $("teamsFileInfo").textContent = file
+    ? file.count + " 段发言 · " + file.names.join("、") + "（以此名单为准）"
+    : "DOCX / TXT · 对照录音校准原文，发言人以 Teams 为准";
+  $("pickTeams").textContent = file ? "更换" : "选择脚本";
+  $("removeTeams").classList.toggle("hidden", !file);
+  $("attendeesImpInput").closest(".attendee-field").classList.toggle("hidden", Boolean(file));
+}
+
+async function chooseTeamsFile(editing) {
+  if (!state.apiReady) return toast("请在桌面应用中选择脚本");
+  const path = state.activeMinutes;
+  const file = await api().pick_teams_transcript();
+  if (!file.ok) return toast(file.error);
+  if (!editing) return setTeamsFile(file);
+  if (!path || path !== state.activeMinutes) return;
+  const message = "使用「" + basename(file.path) + "」校准当前会议？\n\n"
+    + file.count + " 段发言 · " + file.names.join("、")
+    + "\n\n将两份文字交给当前语言模型校准，按 Teams 姓名重新匹配发言人，并更新纪要。保留原始转写和上一版纪要，不重新上传录音。";
+  if (!window.confirm(message)) return;
+  if (state.dirty && !await saveMinutes()) return;
+  if (path !== state.activeMinutes) return;
+  const result = await api().regenerate_minutes(path, state.activeDetailLevel, file.path);
+  if (!result.ok) return toast(result.error);
+  state.handledResult = null;
+  state.teamsTask = path;
+  await pollStatus();
+}
+
 async function chooseImportFile() {
   if (!state.apiReady) return toast("请在桌面应用中选择文件");
   const path = await api().pick_audio_file();
   if (!path) return;
+  if (state.importPath && state.importPath !== path) setTeamsFile(null);
   state.importPath = path;
   $("chosenFile").classList.remove("hidden");
   $("importFileName").textContent = basename(path);
@@ -604,7 +688,7 @@ async function chooseImportFile() {
 async function startImport() {
   if (!state.importPath) return;
   commitAttendeeInput("import");
-  const result = await api().process_file(state.importPath, attendeeText("import"), selectedDetail("detailImp"));
+  const result = await api().process_file(state.importPath, attendeeText("import"), selectedDetail("detailImp"), state.teamsFile?.path || "", selectedType("typeImp"));
   if (!result.ok) toast(result.error);
 }
 
@@ -652,6 +736,13 @@ function markdownToHtml(markdown) {
 
   lines.forEach((raw, index) => {
     const trimmed = raw.trim();
+    // A hard break followed by an indented continuation stays inside the same list item.
+    if (list && /^ {2,}\S/.test(raw) && /  $/.test(lines[index - 1]) &&
+        !/^([-*]|\d+[.)])\s/.test(trimmed)) {
+      const last = output.length - 1;
+      output[last] = output[last].slice(0, -5) + "<br>" + inlineMarkdown(trimmed) + "</li>";
+      return;
+    }
     if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
       closeList();
       if (/^\|?[\s|:-]+\|?$/.test(trimmed)) return;
@@ -742,7 +833,11 @@ function editorToMarkdown(root) {
     } else if (["UL", "OL"].includes(tag)) {
       const items = [...node.children]
         .filter((child) => child.nodeName === "LI")
-        .map((item, index) => `${tag === "OL" ? `${index + 1}.` : "-"} ${inlineToMarkdown(item).trim()}`);
+        .map((item, index) => {
+          const marker = tag === "OL" ? (index + 1) + "." : "-";
+          const text = inlineToMarkdown(item).trim().replace(/  \n/g, "  \n" + " ".repeat(marker.length + 1));
+          return marker + " " + text;
+        });
       if (items.length) blocks.push(items.join("\n"));
     } else if (tag === "TABLE") {
       const tableLines = [];
@@ -880,6 +975,8 @@ function clearEditor() {
   state.minutesModel = "";
   state.minutesHistoryCount = 0;
   state.dirty = false;
+  state.activeMeetingType = "general";
+  setType("typeEditor", state.activeMeetingType);
   setEditorDetail("brief", true);
   $("minutesBody").classList.add("empty");
   $("minutesBody").innerHTML = '<div class="editor-empty"><span><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></svg></span><strong>选择左侧会议纪要</strong><small>这里可以直接编辑标题、段落、列表和行动项表格。</small></div>';
@@ -887,7 +984,7 @@ function clearEditor() {
   $("minutesPath").textContent = "纪要保存在本机输出目录";
   $("documentTime").textContent = "—";
   $("documentWords").textContent = "0 字";
-  $("minutesDetailMeta").textContent = "选择档位后可直接重新生成，不重复转写";
+  $("minutesDetailMeta").textContent = "选择类型和详细程度，无需重新转写";
   $("saveState").className = "save-state";
   $("saveState").innerHTML = "<i></i> 未选择纪要";
   setEditorEnabled(false);
@@ -1021,8 +1118,11 @@ async function openMinutes(path) {
   if (!result.ok) return toast(result.error);
   state.activeMinutes = path;
   state.transcriptPath = result.transcript || "";
+  state.hasTeams = Boolean(result.teams);
   state.minutesModel = result.minutes_model || "";
   state.minutesHistoryCount = Number(result.history_count) || 0;
+  state.activeMeetingType = result.meeting_type || "general";
+  setType("typeEditor", state.activeMeetingType);
   setEditorDetail(result.detail_level || "brief", true);
   state.dirty = false;
   $("minutesBody").classList.remove("empty");
@@ -1147,13 +1247,11 @@ async function regenerateMinutes() {
     if (!await saveMinutes()) return;
   }
   const target = state.targetDetailLevel;
-  const label = detailLabels[target] || detailLabels.brief;
-  const sameLevel = target === state.activeDetailLevel;
-  const copy = sameLevel
-    ? `确定重新生成一版${label}纪要吗？当前纪要会先备份到本场会议的“纪要历史版本”文件夹。`
-    : `确定将当前纪要改为${label}档并重新生成吗？不会重复上传或转写，当前纪要会先备份。`;
+  const type = selectedType("typeEditor");
+  const label = formatChoice(type, target);
+  const copy = "按「" + label + "」重新生成纪要？原稿会备份到本场会议的「纪要历史版本」，无需重新上传或转写。";
   if (!window.confirm(copy)) return;
-  const result = await api().regenerate_minutes(state.activeMinutes, target);
+  const result = await api().regenerate_minutes(state.activeMinutes, target, "", type);
   if (!result.ok) return toast(result.error || "无法重新生成纪要");
   state.handledResult = null;
   toast(`正在生成${label}纪要，可继续留在当前页面等待`);
@@ -1189,124 +1287,165 @@ async function exportMinutes() {
   else if (result.error !== "未选择导出目录") toast(result.error);
 }
 
-function renderAudioCleanup(info) {
-  state.audioCleanupInfo = info;
-  const current = info.current;
-  const allSessions = info.all_sessions || { sessions: 0, count: 0, bytes: 0 };
-  $("audioCleanupCurrentTitle").textContent = current
-    ? sessionTitle({ name: current.session_name })
-    : "未选择具体会议";
-  $("audioCleanupSummary").textContent = current
-    ? current.all.count
-      ? `当前会议 ${current.all.count} 个音频，共 ${formatBytes(current.all.bytes)}`
-      : "当前会议已没有可清理的程序音频"
-    : `仍可清理全部历史会议：${allSessions.sessions} 场，共 ${formatBytes(allSessions.bytes)}`;
+const cleanup = {
+  items: [], selected: new Set(), scope: "session_raw", preview: null, confirming: false, busy: false,
+};
+const cleanupHints = {
+  session_raw: "删除内录和麦克风分轨，保留混合音频和文字。没有混合音频的会议不可选。",
+  session_all: "删除所选会议的分轨和混合音频，保留纪要、转写及 Teams 脚本。原始导入文件不受影响。",
+  meeting: "永久移除所选会议的记录和整个文件夹，包括其中的音频、纪要、转写、历史版本和其他文件。",
+};
 
-  $("audioCleanupRawMeta").textContent = current?.raw?.count
-    ? `${current.raw.count} 个 · ${formatBytes(current.raw.bytes)}`
-    : "无原始双轨";
-  $("audioCleanupSessionMeta").textContent = current?.all?.count
-    ? `${current.all.count} 个 · ${formatBytes(current.all.bytes)}`
-    : "无可清理音频";
-  $("audioCleanupAllMeta").textContent = allSessions.count
-    ? `${allSessions.sessions} 场 · ${formatBytes(allSessions.bytes)}`
-    : "无需清理";
-
-  const availability = {
-    session_raw: Boolean(current?.mixed_exists && current?.raw?.count),
-    session_all: Boolean(current?.all?.count),
-    all_sessions: Boolean(allSessions.count),
-  };
-  if (!availability[state.audioCleanupScope]) {
-    state.audioCleanupScope = ["session_raw", "session_all", "all_sessions"]
-      .find((scope) => availability[scope]) || "";
-  }
-  qa("[data-audio-cleanup-scope]").forEach((button) => {
-    const scope = button.dataset.audioCleanupScope;
-    button.disabled = !availability[scope];
-    button.classList.toggle("selected", scope === state.audioCleanupScope);
-    button.setAttribute("aria-pressed", String(scope === state.audioCleanupScope));
-  });
-
-  const labels = {
-    session_raw: "删除原始双轨",
-    session_all: "删除当前全部音频",
-    all_sessions: "删除全部会议音频",
-  };
-  const descriptions = {
-    session_raw: "将永久删除当前会议的内录和麦克风原始轨道；混合音频、完整转写、纪要和 JSON 均保留。",
-    session_all: "将永久删除当前会议的全部程序音频；完整转写、纪要、JSON 和会议文件夹均保留。",
-    all_sessions: "将永久删除输出目录中全部历史会议的程序音频；所有文字资料和会议文件夹均保留。",
-  };
-  $("audioCleanupGuard").textContent = info.busy
-    ? "录音或处理正在进行，完成后才能清理音频。"
-    : descriptions[state.audioCleanupScope] || "当前没有可清理的程序音频。";
-  $("btnConfirmAudioCleanup").textContent = info.busy
-    ? "任务进行中"
-    : labels[state.audioCleanupScope] || "确认清理";
-  $("btnConfirmAudioCleanup").disabled = Boolean(info.busy || !state.audioCleanupScope);
+function eligible(item) {
+  if (cleanup.scope === "meeting") return Boolean(item.minutes);
+  if (cleanup.scope === "session_raw") return item.mixed_exists && item.raw.count > 0;
+  return item.all.count > 0;
 }
 
-async function openAudioCleanup() {
-  if (!state.apiReady) return;
-  state.audioCleanupPath = state.activeMinutes || "";
-  state.audioCleanupScope = "";
-  $("audioCleanupCurrentTitle").textContent = "正在读取音频存储…";
-  $("audioCleanupSummary").textContent = "请稍候";
-  $("btnConfirmAudioCleanup").disabled = true;
-  openOverlay("audioCleanupOverlay");
-  try {
-    const result = await api().get_audio_cleanup_info(state.audioCleanupPath);
-    if (!result.ok) {
-      closeOverlay("audioCleanupOverlay");
-      return toast(result.error || "无法读取音频存储信息");
-    }
-    renderAudioCleanup(result);
-  } catch (error) {
-    closeOverlay("audioCleanupOverlay");
-    toast(`无法读取音频存储信息：${error}`);
+function visibleMeetings() {
+  const query = $("batchQuery").value.trim().toLowerCase();
+  return cleanup.items.filter(item => (item.title + " " + item.date).toLowerCase().includes(query));
+}
+
+function previewMeeting(item) {
+  cleanup.preview = item;
+  const preview = $("batchPreview");
+  preview.replaceChildren();
+  for (const [tag, value] of [
+    ["small", "会议预览"], ["h3", item?.title || "暂无会议"],
+    ["small", item?.session_name], ["p", item && (item.preview || "没有纪要正文，仅可清理音频。")],
+  ]) {
+    if (!value) continue;
+    const part = document.createElement(tag);
+    part.textContent = value;
+    preview.append(part);
   }
+  preview.scrollTop = 0;
+  qa("#batchRows button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.folder === item?.session)));
+}
+
+function updateSelection() {
+  const choices = visibleMeetings().filter(eligible);
+  const count = choices.filter(item => cleanup.selected.has(item)).length;
+  $("batchAll").checked = count > 0 && count === choices.length;
+  $("batchAll").indeterminate = count > 0 && count < choices.length;
+  $("batchAll").disabled = !choices.length || cleanup.busy;
+  const selected = [...cleanup.selected];
+  const size = selected.reduce((sum,item) => sum + (cleanup.scope === "session_raw" ? item.raw : item.all).bytes, 0);
+  $("batchSummary").textContent = "已选 " + selected.length + " 场" + (cleanup.scope === "meeting" ? "" : " · 预计释放 " + formatBytes(size));
+  $("btnConfirmAudioCleanup").disabled = !selected.length || cleanup.busy;
+  $("btnConfirmAudioCleanup").textContent = cleanup.confirming ? "永久删除" : "下一步";
+  $("batchCancel").textContent = cleanup.confirming ? "返回选择" : "取消";
+  $("batchWarning").hidden = !cleanup.confirming;
+  const modal = $("audioCleanupOverlay").querySelector(".modal");
+  modal.querySelector(".batch-body").inert = cleanup.confirming || cleanup.busy;
+  modal.querySelector(".batch-options").inert = cleanup.confirming || cleanup.busy;
+}
+
+function renderCleanupRows() {
+  const box = $("batchRows");
+  box.replaceChildren();
+  const items = visibleMeetings();
+  if (!items.length) box.textContent = "没有符合条件的会议";
+  for (const item of items) {
+    const row = document.createElement("div");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.setAttribute("aria-label", "选择 " + item.title);
+    check.disabled = !eligible(item) || cleanup.busy;
+    check.checked = cleanup.selected.has(item);
+    check.onchange = () => {
+      if (check.checked) cleanup.selected.add(item);
+      else cleanup.selected.delete(item);
+      previewMeeting(item);
+      updateSelection();
+    };
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.folder = item.session;
+    button.onclick = () => previewMeeting(item);
+    const title = document.createElement("strong"), meta = document.createElement("small");
+    title.textContent = item.title;
+    const inventory = cleanup.scope === "session_raw" ? item.raw : item.all;
+    const status = cleanup.scope === "meeting" ? (item.minutes ? "整个文件夹" : "无纪要")
+      : !eligible(item) ? (inventory.count ? "无混合音频" : "无可清理音频") : formatBytes(inventory.bytes);
+    meta.textContent = item.date.replace("T", " ").slice(0,16) + " · " + status;
+    button.append(title, meta);
+    row.append(check, button);
+    box.append(row);
+  }
+  previewMeeting(items.includes(cleanup.preview) ? cleanup.preview : items[0]);
+  updateSelection();
 }
 
 function selectAudioCleanupScope(scope) {
-  const button = qa("[data-audio-cleanup-scope]")
-    .find((item) => item.dataset.audioCleanupScope === scope);
-  if (!button || button.disabled || !state.audioCleanupInfo) return;
-  state.audioCleanupScope = scope;
-  renderAudioCleanup(state.audioCleanupInfo);
+  cleanup.scope = scope;
+  cleanup.selected.clear();
+  if (cleanup.current && eligible(cleanup.current)) cleanup.selected.add(cleanup.current);
+  $("batchHint").textContent = cleanupHints[scope];
+  qa("[data-audio-cleanup-scope]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.audioCleanupScope === scope)));
+  renderCleanupRows();
+}
+
+async function openAudioCleanup(event) {
+  if (!state.apiReady || cleanup.busy) return;
+  if (state.dirty && !await saveMinutes()) return;
+  const result = await api().list_cleanup_sessions();
+  if (!result.ok || result.busy) return toast(result.error || "录音或处理期间不能清理");
+  cleanup.items = result.sessions;
+  cleanup.current = event?.currentTarget?.id === "homeCleanup" || state.activeView === "home"
+    ? null : cleanup.items.find(item => item.minutes === state.activeMinutes);
+  cleanup.preview = cleanup.current;
+  cleanup.confirming = false;
+  $("batchQuery").value = "";
+  selectAudioCleanupScope(cleanup.current?.raw.count && cleanup.current.mixed_exists ? "session_raw" : "session_all");
+  openOverlay("audioCleanupOverlay");
+  $("batchRows").scrollTop = 0;
+}
+
+function removeFromWorkspace(paths) {
+  state.listRequest = (state.listRequest || 0) + 1;
+  state.minutesRequest = (state.minutesRequest || 0) + 1;
+  state.sessions = state.sessions.filter(item => !paths.includes(item.minutes));
+  try {
+    if (paths.includes(state.activeMinutes)) clearEditor();
+  } finally {
+    renderSessionList();
+    renderRecent();
+  }
+  document.dispatchEvent(new CustomEvent("meetingsRemoved", {detail:paths}));
 }
 
 async function confirmAudioCleanup() {
-  const scope = state.audioCleanupScope;
-  const info = state.audioCleanupInfo;
-  if (!scope || !info || !state.apiReady) return;
-  const current = info.current;
-  const allSessions = info.all_sessions || { sessions: 0, bytes: 0 };
-  const confirmations = {
-    session_raw: `确定删除“${sessionTitle({ name: current?.session_name })}”的原始双轨吗？\n\n预计释放 ${formatBytes(current?.raw?.bytes)}，混合音频和全部文字资料会保留。`,
-    session_all: `确定删除“${sessionTitle({ name: current?.session_name })}”的全部音频吗？\n\n预计释放 ${formatBytes(current?.all?.bytes)}，纪要、完整转写和 JSON 会保留。`,
-    all_sessions: `确定删除全部 ${allSessions.sessions} 场历史会议的音频吗？\n\n预计释放 ${formatBytes(allSessions.bytes)}，所有文字资料和会议文件夹会保留。`,
-  };
-  if (!window.confirm(`${confirmations[scope]}\n\n音频删除后无法恢复。`)) return;
-
-  const button = $("btnConfirmAudioCleanup");
-  button.disabled = true;
-  button.textContent = "正在清理…";
-  try {
-    const result = await api().cleanup_audio(scope, state.audioCleanupPath);
-    if (!result.ok) {
-      if (result.deleted_files) await loadSessions();
-      return toast(result.error || "音频清理失败");
-    }
-    closeOverlay("audioCleanupOverlay");
-    toast(`已删除 ${result.deleted_files} 个音频文件，释放 ${formatBytes(result.freed_bytes)}`);
-    await loadSessions();
-  } catch (error) {
-    toast(`音频清理失败：${error}`);
-  } finally {
-    button.disabled = false;
-    button.textContent = "确认清理";
+  if (!cleanup.selected.size || cleanup.busy) return;
+  const selected = [...cleanup.selected];
+  const whole = cleanup.scope === "meeting";
+  if (!cleanup.confirming) {
+    cleanup.confirming = true;
+    $("batchWarning").textContent = (whole ? "会议文件夹删除后无法恢复。" : "音频删除后无法恢复。")
+      + cleanupHints[cleanup.scope] + "\n" + selected.map(item => item.title + " · " + item.session_name).join("\n");
+    updateSelection();
+    return;
   }
+  cleanup.busy = true;
+  updateSelection();
+  $("btnConfirmAudioCleanup").textContent = "清理中…";
+  let result;
+  try {
+    document.dispatchEvent(new Event("stopPreview"));
+    result = await api().cleanup_selected(cleanup.scope, selected.map(item => item.session));
+  } catch (error) {
+    toast("未收到清理结果，正在刷新列表");
+    await loadSessions();
+  } finally {
+    cleanup.busy = false;
+    closeOverlay("audioCleanupOverlay");
+  }
+  if (!result) return;
+  const completed = selected.filter(item => result.completed?.includes(item.session));
+  if (whole) removeFromWorkspace(completed.map(item => item.minutes));
+  else document.dispatchEvent(new Event("audioRemoved"));
+  toast("已处理 " + completed.length + " 场" + (result.ok ? (whole ? "" : "，释放 " + formatBytes(result.freed_bytes)) : "。未完成：" + result.error));
 }
 
 function requestDeleteSession(session) {
@@ -1322,22 +1461,27 @@ async function confirmDeleteSession() {
   const button = $("btnConfirmDelete");
   button.disabled = true;
   button.textContent = "正在删除…";
+  let result;
   try {
-    const result = await api().delete_session(session.minutes);
-    if (!result.ok) return toast(result.error || "删除失败");
-    closeOverlay("deleteOverlay");
-    state.pendingDeleteSession = null;
-    if (state.activeMinutes === session.minutes) clearEditor();
-    state.sessions = state.sessions.filter((item) => item.minutes !== session.minutes);
-    renderRecent();
-    renderSessionList();
-    toast("会议记录和整个文件夹已永久删除");
+    document.dispatchEvent(new Event("stopPreview"));
+    if (state.dirty && state.activeMinutes === session.minutes && !await saveMinutes()) return;
+    result = await api().delete_session(session.minutes);
   } catch (error) {
-    toast(`删除失败：${error}`);
+    await loadSessions();
+    if (state.sessions.some(item => item.minutes === session.minutes)) return toast("未能确认删除结果：" + error);
+    result = {ok:true};
   } finally {
     button.disabled = false;
     button.textContent = "永久删除会议文件夹";
   }
+  if (!result.ok) {
+    await loadSessions();
+    if (state.sessions.some(item => item.minutes === session.minutes)) return toast(result.error || "删除失败");
+  }
+  closeOverlay("deleteOverlay");
+  state.pendingDeleteSession = null;
+  removeFromWorkspace([session.minutes]);
+  toast("会议记录和整个文件夹已永久删除");
 }
 
 function renderSessionList() {
@@ -1381,7 +1525,9 @@ let renderRecent = () => {};
 async function loadSessions() {
   if (!state.apiReady) return;
   try {
+    const request = state.listRequest = (state.listRequest || 0) + 1;
     const result = await api().list_sessions();
+    if (request !== state.listRequest || !result.ok) return;
     state.sessions = result.sessions || [];
     if (state.activeMinutes && !state.sessions.some((item) => item.minutes === state.activeMinutes)) clearEditor();
     renderRecent();
@@ -1391,13 +1537,26 @@ async function loadSessions() {
   }
 }
 
+function updateModelHints() {
+  const model = $("setLM").value;
+  $("modelRoute").textContent = model === "qwen3.8-flash"
+    ? "简要、标准用 3.8 Flash，详细和 Teams 校准用 3.7 Plus。"
+    : model === "qwen-flash"
+      ? "简要、标准用 qwen-flash，详细和 Teams 校准用 qwen-plus。"
+      : "所有档位和 Teams 校准都使用所选模型。";
+  $("hotwordHint").textContent = $("setHotwords").checked
+    ? "每次转写都会向千问 Audio 3.1 发送符合格式的全部准确名称。"
+    : "转写不发送热词，生成和校对纪要时仍会参考匹配的词条。";
+}
+
 async function openSettings() {
   if (!state.apiReady) return openOverlay("settingsOverlay");
   const config = await api().get_config();
   $("setKey").value = config.api_key || "";
   $("setHost").value = config.api_host || "";
-  $("setTM").value = config.transcribe_model || "fun-asr";
-  $("setLM").value = config.llm_model || "qwen-flash";
+  $("setLM").value = config.llm_model || "qwen3.8-flash";
+  $("setHotwords").checked = config.glossary_hotwords !== false;
+  updateModelHints();
   $("setOut").value = config.output_dir || "";
   setAttendees("settings", config.attendees || []);
   openOverlay("settingsOverlay");
@@ -1408,7 +1567,7 @@ async function saveSettings() {
   const result = await api().save_config({
     api_key: $("setKey").value,
     api_host: $("setHost").value,
-    transcribe_model: $("setTM").value,
+    glossary_hotwords: $("setHotwords").checked,
     llm_model: $("setLM").value,
     output_dir: $("setOut").value,
     attendees: state.attendees.settings,
@@ -1536,6 +1695,7 @@ function bindEvents() {
     const path = await api().pick_folder();
     if (path) $("setOut").value = path;
   });
+  for (const id of ["setLM", "setHotwords"]) $(id).addEventListener("change", updateModelHints);
   $("btnSaveSettings").addEventListener("click", () => state.apiReady ? saveSettings() : closeOverlay("settingsOverlay"));
 
   $("sessionSearch").addEventListener("input", renderSessionList);
@@ -1547,6 +1707,24 @@ function bindEvents() {
   $("btnRegenerateMinutes").addEventListener("click", regenerateMinutes);
   $("btnSpeakerMapping").addEventListener("click", openSpeakerMapping);
   $("btnSaveSpeakerMapping").addEventListener("click", saveSpeakerMapping);
+  $("editTeams").onclick = () => chooseTeamsFile(true);
+  $("pickTeams").onclick = () => chooseTeamsFile(false);
+  $("removeTeams").onclick = () => setTeamsFile(null);
+  $("homeCleanup").onclick = openAudioCleanup;
+  $("batchQuery").oninput = renderCleanupRows;
+  $("batchAll").onchange = event => {
+    for (const item of visibleMeetings().filter(eligible)) {
+      if (event.target.checked) cleanup.selected.add(item);
+      else cleanup.selected.delete(item);
+    }
+    renderCleanupRows();
+  };
+  $("batchCancel").onclick = () => {
+    if (cleanup.busy) return;
+    if (!cleanup.confirming) return closeOverlay("audioCleanupOverlay");
+    cleanup.confirming = false;
+    updateSelection();
+  };
   $("btnAudioCleanup").addEventListener("click", openAudioCleanup);
   qa("[data-audio-cleanup-scope]").forEach((button) => {
     button.addEventListener("click", () => selectAudioCleanupScope(button.dataset.audioCleanupScope));
@@ -1606,6 +1784,7 @@ async function initializeDesktop() {
   window.setInterval(pollStatus, 650);
 }
 
+["typeRec", "typeImp", "typeEditor"].forEach(initTypePicker);
 bindEvents();
 setEditorEnabled(false);
 window.addEventListener("pywebviewready", initializeDesktop, { once: true });

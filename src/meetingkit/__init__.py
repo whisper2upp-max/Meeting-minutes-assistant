@@ -1,10 +1,10 @@
-"""meetingkit —— 会议录音转写与纪要生成工具（百炼 fun-asr + qwen-flash）。"""
+"""meetingkit —— 会议录音转写与纪要生成工具。"""
 
 import os
 
 from .tls import enable_windows_system_trust
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 
 def _bypass_proxy_for_aliyun() -> None:
